@@ -1,0 +1,16 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(Get-ChildItem -Path \"C:\\\\Users\\\\bbj29\\\\Desktop\\\\Byeongjin\\\\projects\\\\Cheminfo\" -Recurse -Force)",
+      "Bash(Select-Object FullName, PSIsContainer, Length)",
+      "Bash(Sort-Object FullName)",
+      "Bash(python *)",
+      "Bash(pip list *)",
+      "PowerShell(pip list *)",
+      "PowerShell(Get-Command *)",
+      "PowerShell(conda *)",
+      "Bash(wsl python3 *)",
+      "Bash(wsl bash *)"
+    ]
+  }
+}

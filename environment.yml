@@ -1,0 +1,33 @@
+name: cheminfo
+channels:
+  - pytorch
+  - nvidia
+  - pyg
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.10
+  - pytorch>=2.1
+  - pytorch-cuda=11.8          # remove / change to cpu for CPU-only installs
+  - pyg                        # torch-geometric
+  - pip
+  - pip:
+    - torch-scatter
+    - torch-sparse
+    - torch-cluster
+    - ase                      # xyz reading, neighbor lists
+    - dscribe                  # SOAP / Coulomb matrix descriptors
+    - scikit-learn
+    - xgboost
+    - gpytorch                 # Gaussian Processes
+    - botorch                  # Bayesian Optimization
+    - optuna                   # hyperparameter search
+    - pandas
+    - numpy
+    - matplotlib
+    - seaborn
+    - umap-learn               # latent space visualisation
+    - shap                     # SHAP feature importance
+    - pyyaml
+    - tqdm
+    - pymupdf                  # PDF reading (already installed)

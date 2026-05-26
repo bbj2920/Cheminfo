@@ -1,0 +1,41 @@
+model:
+  name: schnet
+  hidden_channels: 128   # atom embedding / hidden width
+  num_filters: 128       # continuous-filter network width
+  num_interactions: 6    # number of interaction blocks
+
+data:
+  xyz_dir: C:/Users/bbj29/Desktop/Byeongjin/projects/Cheminfo/data/xyz
+  properties_csv: C:/Users/bbj29/Desktop/Byeongjin/projects/Cheminfo/data/properties.csv
+  targets:
+    - Mw
+    - Mn
+    # - comonomer_affinity
+  cutoff: 6.0
+  n_gaussians: 64
+  scaffold_col: null
+
+split:
+  mode: kfold
+  k: 5
+  seed: 42
+
+scaling:
+  targets: standard      # standard | minmax | none
+
+training:
+  device: auto           # auto | cpu | cuda
+  lr: 1.0e-3
+  batch_size: 16
+  epochs: 500
+  patience: 60
+  weight_decay: 0.0
+
+uncertainty:
+  method: mc_dropout     # mc_dropout | ensemble | none
+  n_forward_passes: 30
+  confidence: 0.95
+
+output:
+  dir: results/schnet
+  save_checkpoints: true

@@ -1,0 +1,46 @@
+model:
+  name: dimenet
+  hidden_channels: 128   # embedding width
+  out_channels: 64       # output embedding size
+  num_blocks: 4          # interaction blocks
+  int_emb_size: 64       # interaction embedding size
+  basis_emb_size: 8      # basis embedding size
+  out_emb_channels: 256  # output MLP width
+  num_spherical: 7       # spherical harmonics
+  num_radial: 6          # radial basis functions
+
+data:
+  xyz_dir: C:/Users/bbj29/Desktop/Byeongjin/projects/Cheminfo/data/xyz
+  properties_csv: C:/Users/bbj29/Desktop/Byeongjin/projects/Cheminfo/data/properties.csv
+  targets:
+    - Mw
+    - Mn
+    # - comonomer_affinity
+  cutoff: 5.0
+  n_gaussians: 64
+  scaffold_col: null
+
+split:
+  mode: kfold
+  k: 5
+  seed: 42
+
+scaling:
+  targets: standard      # standard | minmax | none
+
+training:
+  device: auto           # auto | cpu | cuda
+  lr: 1.0e-3
+  batch_size: 8          # smaller batch: DimeNet++ is memory-heavy
+  epochs: 500
+  patience: 60
+  weight_decay: 0.0
+
+uncertainty:
+  method: mc_dropout     # mc_dropout | ensemble | none
+  n_forward_passes: 30
+  confidence: 0.95
+
+output:
+  dir: results/dimenet
+  save_checkpoints: true

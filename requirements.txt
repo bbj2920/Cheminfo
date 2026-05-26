@@ -1,0 +1,59 @@
+# ============================================================
+# Catalyst Structure-Property ML Pipeline — Requirements
+# ============================================================
+#
+# Install order matters for PyTorch Geometric (PyG).
+# Follow these steps:
+#
+# Step 1 — Install PyTorch (choose your CUDA version):
+#   pip install torch --index-url https://download.pytorch.org/whl/cu118   # CUDA 11.8
+#   pip install torch --index-url https://download.pytorch.org/whl/cu121   # CUDA 12.1
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu     # CPU only
+#
+# Step 2 — Install PyG matching your PyTorch + CUDA:
+#   pip install torch-geometric
+#   pip install torch-scatter torch-sparse torch-cluster \
+#       -f https://data.pyg.org/whl/torch-<VERSION>+cu<CUDA>.html
+#   e.g.: https://data.pyg.org/whl/torch-2.1.0+cu118.html
+#
+# Step 3 — Install everything else:
+#   pip install -r requirements.txt
+#
+# ============================================================
+
+# --- 3D structure & descriptor libraries ---
+ase>=3.23.0
+dscribe>=2.1.0
+
+# --- Classical ML ---
+scipy>=1.11.0
+scikit-learn>=1.3.0
+xgboost>=2.0.0
+shap>=0.44.0
+
+# --- Bayesian Optimisation (inverse design) ---
+gpytorch>=1.11
+botorch>=0.10.0
+
+# --- Hyperparameter search ---
+optuna>=3.4.0
+
+# --- Data / numerics ---
+numpy>=1.24.0
+pandas>=2.0.0
+
+# --- Visualisation ---
+matplotlib>=3.7.0
+seaborn>=0.13.0
+umap-learn>=0.5.4
+
+# --- Utilities ---
+pyyaml>=6.0
+tqdm>=4.66.0
+
+# --- NOT listed here (install manually per Steps 1-2 above) ---
+# torch
+# torch-geometric
+# torch-scatter
+# torch-sparse
+# torch-cluster

@@ -1,0 +1,36 @@
+model:
+  name: rf
+  n_estimators: 500
+  max_depth: null        # null = unlimited
+  min_samples_leaf: 1
+
+data:
+  xyz_dir: C:/Users/bbj29/Desktop/Byeongjin/projects/Cheminfo/data/xyz
+  properties_csv: C:/Users/bbj29/Desktop/Byeongjin/projects/Cheminfo/data/properties.csv
+  targets:
+    - Mw
+    - Mn
+    # - comonomer_affinity
+  scaffold_col: null
+
+split:
+  mode: kfold
+  k: 5
+  seed: 42
+
+scaling:
+  targets: standard      # standard | minmax | none
+
+soap:
+  rcut: 6.0
+  nmax: 8
+  lmax: 6
+  sigma: 0.5
+  n_jobs: -1             # -1 = all CPUs
+
+uncertainty:
+  method: ensemble       # ensemble | none  (mc_dropout not supported for RF)
+  confidence: 0.95
+
+output:
+  dir: results/rf

@@ -1,0 +1,42 @@
+model:
+  name: cgcnn
+  atom_embed: 64         # learnable atom-type embedding size
+  hidden: 128            # CGConv hidden width
+  n_layers: 4            # number of CGConv blocks
+  dropout: 0.1           # dropout rate (used for mc_dropout uncertainty)
+
+data:
+  xyz_dir: C:/Users/bbj29/Desktop/Byeongjin/projects/Cheminfo/data/xyz
+  properties_csv: C:/Users/bbj29/Desktop/Byeongjin/projects/Cheminfo/data/properties.csv
+  targets:
+    - Mw
+    - Mn
+    # - comonomer_affinity
+  cutoff: 6.0
+  n_gaussians: 64
+  scaffold_col: null
+
+split:
+  mode: kfold
+  k: 5
+  seed: 42
+
+scaling:
+  targets: standard      # standard | minmax | none
+
+training:
+  device: auto           # auto | cpu | cuda
+  lr: 1.0e-3
+  batch_size: 16
+  epochs: 500
+  patience: 60
+  weight_decay: 1.0e-4
+
+uncertainty:
+  method: mc_dropout     # mc_dropout | ensemble | none
+  n_forward_passes: 30
+  confidence: 0.95
+
+output:
+  dir: results/cgcnn
+  save_checkpoints: true

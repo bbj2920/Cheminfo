@@ -1,0 +1,19 @@
+model:
+  name: vae
+  latent_dim: 32          # dimension of latent space z
+  hidden: 128             # hidden dimension for encoder/decoder MLPs
+  atom_embed: 64          # learnable atom embedding size
+  n_enc_layers: 3         # encoder GNN depth
+  beta: 0.1               # KL weight (β-VAE); annealed from 0 during warmup
+  lambda_prop: 1.0        # property prediction loss weight
+
+data:
+  cutoff: 6.0
+  n_gaussians: 64
+
+training:
+  lr: 1.0e-3
+  batch_size: 16
+  epochs: 300
+  patience: 50
+  beta_warmup: 50         # epochs over which beta is annealed from 0 to beta_max
