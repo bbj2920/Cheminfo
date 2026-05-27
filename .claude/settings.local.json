@@ -10,7 +10,8 @@
       "PowerShell(Get-Command *)",
       "PowerShell(conda *)",
       "Bash(wsl python3 *)",
-      "Bash(wsl bash *)"
+      "Bash(wsl bash *)",
+      "Read(//home/**)"
     ]
   }
 }
