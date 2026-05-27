@@ -24,7 +24,7 @@ from src.data.split import get_splits
 from src.utils.metrics import compute_metrics, parity_plot
 
 
-def build_gnn_model(model_name: str, cfg: dict, n_targets: int, n_gaussians: int):
+def build_gnn_model(model_name: str, cfg: dict, n_targets: int, n_gaussians: int, cutoff: float = 6.0):
     """Instantiate a GNN model.
 
     n_gaussians is taken from the data config (not the model config) because
@@ -43,7 +43,7 @@ def build_gnn_model(model_name: str, cfg: dict, n_targets: int, n_gaussians: int
             max_num_neighbors=m.get("max_num_neighbors", 32),
         )
     elif model_name == "dimenet":
-        from src.models.schnet_model import DimeNetPPRegressor
+        from src.models.dimenet_model import DimeNetPPRegressor
         return DimeNetPPRegressor(
             n_targets=n_targets,
             hidden_channels=m.get("hidden_channels", 128),
@@ -54,8 +54,8 @@ def build_gnn_model(model_name: str, cfg: dict, n_targets: int, n_gaussians: int
             out_emb_channels=m.get("out_emb_channels", 256),
             num_spherical=m.get("num_spherical", 7),
             num_radial=m.get("num_radial", 6),
-            cutoff=m.get("cutoff", 5.0),
-            max_num_neighbors=m.get("max_num_neighbors", 32),
+            cutoff=cutoff,          # must match the data cutoff used to build the graph
+            envelope_exponent=m.get("envelope_exponent", 5),
         )
     elif model_name == "cgcnn":
         from src.models.cgcnn_model import CGCNNRegressor
@@ -217,7 +217,7 @@ def main():
             scaffold_col=args.scaffold_col,
         )
         n_targets = len(args.target)
-        model_fn = lambda: build_gnn_model(args.model, cfg, n_targets, n_gaussians)
+        model_fn = lambda: build_gnn_model(args.model, cfg, n_targets, n_gaussians, cutoff)
         metrics = train_gnn_cv(
             model_fn=model_fn,
             dataset=dataset,

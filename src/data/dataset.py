@@ -20,7 +20,7 @@ from typing import Sequence
 import numpy as np
 import pandas as pd
 
-from .featurize import xyz_to_data
+from .featurize import xyz_to_data, FEATURIZE_VERSION
 from .soap_features import compute_soap_batch, _all_species
 
 
@@ -108,7 +108,7 @@ class CatalystGraphDataset:
         # Cache paths
         cache_dir = self.csv_path.parent / "processed_graphs"
         cache_dir.mkdir(exist_ok=True)
-        cfg_hash = abs(hash((cutoff, n_gaussians, tuple(targets))))
+        cfg_hash = abs(hash((cutoff, n_gaussians, tuple(targets), FEATURIZE_VERSION)))
         self._cache_data = cache_dir / f"data_{cfg_hash}.pt"
         self._cache_meta = cache_dir / f"meta_{cfg_hash}.json"
 

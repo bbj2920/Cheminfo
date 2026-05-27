@@ -1,13 +1,14 @@
 model:
   name: dimenet
-  hidden_channels: 128   # embedding width
-  out_channels: 64       # output embedding size
+  hidden_channels: 128   # edge embedding width
+  out_channels: 64       # unused (kept for config compatibility)
   num_blocks: 4          # interaction blocks
-  int_emb_size: 64       # interaction embedding size
-  basis_emb_size: 8      # basis embedding size
-  out_emb_channels: 256  # output MLP width
-  num_spherical: 7       # spherical harmonics
-  num_radial: 6          # radial basis functions
+  int_emb_size: 64       # intermediate aggregation size
+  basis_emb_size: 8      # low-rank basis projection size
+  out_emb_channels: 256  # per-atom output embedding width
+  num_spherical: 7       # Legendre polynomial orders (angle basis)
+  num_radial: 6          # Bessel radial basis functions
+  envelope_exponent: 5   # polynomial envelope smoothness
 
 data:
   xyz_dir: C:/Users/bbj29/Desktop/Byeongjin/projects/Cheminfo/data/xyz

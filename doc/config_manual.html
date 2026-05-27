@@ -321,6 +321,11 @@
     <li><a href="#sec-training">training</a></li>
     <li><a href="#sec-output">output</a></li>
 
+    <li class="section-header">Hyperparameter Optimisation</li>
+    <li><a href="#hpo">hpo.py overview</a></li>
+    <li class="sub"><a href="#hpo-search-spaces">Search spaces</a></li>
+    <li class="sub"><a href="#hpo-cli">CLI reference</a></li>
+
     <li class="section-header">Generative Model</li>
     <li><a href="#vae">Graph VAE</a></li>
     <li><a href="#inverse-design">Inverse Design</a></li>
@@ -415,7 +420,7 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
   </table>
 
   <div class="warning">
-    <strong>Graph cache:</strong> The dataset hashes <code>(cutoff, n_gaussians, targets)</code> and caches preprocessed graphs to <code>data/processed_graphs/</code>. If you change <code>cutoff</code> or <code>n_gaussians</code>, delete that directory to force a rebuild.
+    <strong>Graph cache:</strong> The dataset hashes <code>(cutoff, n_gaussians, targets, FEATURIZE_VERSION)</code> and caches preprocessed graphs to <code>data/processed_graphs/</code>. If you change <code>cutoff</code> or <code>n_gaussians</code>, delete that directory to force a rebuild. <code>FEATURIZE_VERSION</code> is a constant in <code>src/data/featurize.py</code> that is bumped whenever the graph schema changes (e.g., when triplet indices <code>idx_kj</code>/<code>idx_ji</code> were added for DimeNet++); old cache files are automatically ignored when the version changes.
   </div>
 
 
@@ -647,38 +652,39 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
     <h2>DimeNet++</h2>
     <span class="badge badge-gnn">GNN</span>
   </div>
-  <p>Directional message passing neural network that incorporates three-body angular interactions between bonds. More expressive than SchNet for capturing coordination geometry, at the cost of higher memory and compute.</p>
-  <p><strong>Config file:</strong> <code>configs/dimenet.yaml</code> &nbsp;|&nbsp; <strong>Reference:</strong> Klicpera et al., ICLR 2020</p>
+  <p>Custom directional message passing neural network incorporating three-body angular interactions between bonds. More expressive than SchNet for capturing coordination geometry around transition-metal centres. Implemented from scratch in <code>src/models/dimenet_model.py</code> — <strong>no <code>torch-cluster</code> required</strong>.</p>
+  <p><strong>Config file:</strong> <code>configs/dimenet.yaml</code> &nbsp;|&nbsp; <strong>Reference:</strong> Klicpera et al., NeurIPS-W 2020 (DimeNet++)</p>
 
-  <div class="warning">
-    <strong>Dependency:</strong> DimeNet++ requires <code>torch-cluster</code>. Install with:<br>
-    <code>pip install torch-cluster -f https://data.pyg.org/whl/torch-&lt;ver&gt;+&lt;cuda&gt;.html</code>
+  <div class="note">
+    <strong>No torch-cluster needed.</strong> The custom implementation reads pre-built graphs from <code>CatalystGraphDataset</code>. Triplet indices (<code>idx_kj</code>, <code>idx_ji</code>) are precomputed at graph-build time in <code>featurize.py</code> using pure NumPy and cached alongside the graph. Only standard PyPI packages (<code>torch</code>, <code>torch-geometric</code>) are required.
   </div>
 
   <h3>How it works</h3>
   <div class="how-it-works">
-    <p>SchNet only uses pairwise distances. DimeNet++ extends this by also incorporating the <em>angle</em> between pairs of bonds, making each message depend on a triplet of atoms (k→j→i) rather than just a pair. This captures directional features like bond angles and coordination geometry that are invisible to distance-only models.</p>
-    <p><strong>Basis functions:</strong> Two types of basis are used to encode geometric information:</p>
+    <p>SchNet only uses pairwise distances. DimeNet++ extends this by also incorporating the <em>angle</em> between pairs of bonds, making each message depend on a triplet of atoms (k→i→j) rather than just a pair. This captures directional features like bond angles and coordination geometry that are invisible to distance-only models.</p>
+    <p><strong>Triplet precomputation</strong> (done once at graph-build time in <code>featurize.compute_triplets()</code>): For each directed edge (i→j), all edges (k→i) incoming to the middle atom i are enumerated (excluding the back-edge j→i). This produces two edge-index arrays, <code>idx_kj</code> [T] and <code>idx_ji</code> [T], stored in every cached graph. The angle at i is then computed on-the-fly as:</p>
+    <code class="formula">cos θ_kij = −dot(edge_vec[idx_kj], edge_vec[idx_ji])</code>
+    <p>where <code>edge_vec</code> is the unit displacement vector src→dst stored in the graph.</p>
+    <p><strong>Basis functions:</strong></p>
     <ul>
-      <li><strong>Radial basis (envelope Bessel functions):</strong> Encodes interatomic distances r_ij into a smooth <code>num_radial</code>-dimensional vector that goes to zero at the cutoff boundary.</li>
-      <li><strong>Spherical basis (Fourier-Bessel):</strong> Encodes the angle θ_kji between the direction of bond (k→j) and bond (j→i) into a <code>num_spherical</code>-dimensional vector. This is computed for every angular triplet in the graph.</li>
+      <li><strong>Bessel radial basis (RBF):</strong> Encodes distance r_ki into <code>num_radial</code> features using spherical Bessel functions of order 0, modulated by a smooth polynomial envelope that goes to zero at the cutoff: <code>rbf_n(r) = √(2/c) · sin(n·π·r/c) / r · u(r/c)</code>.</li>
+      <li><strong>Spherical basis (SBF):</strong> For each triplet, the outer product of <code>rbf(r_ki)</code> and Legendre polynomials <code>P_l(cos θ_kij)</code> gives a <code>num_radial × num_spherical</code> feature tensor encoding both the incoming bond length and the angle simultaneously.</li>
     </ul>
-    <p><strong>Interaction block (repeated <code>num_blocks</code> times):</strong></p>
+    <p><strong>Architecture:</strong></p>
     <ul>
-      <li>For each directed edge (j→i), gather all angular triplets (k, j, i) where k is a neighbour of j (excluding i).</li>
-      <li>Combine the radial basis of r_ij with the spherical basis of θ_kji through a bilinear interaction layer to form an angular message.</li>
-      <li>Aggregate angular messages over all incoming triplets for edge (j→i), then update the edge embedding.</li>
-      <li>After all blocks, aggregate updated edge embeddings back to nodes and then to a graph-level representation.</li>
+      <li><strong>EmbeddingBlock:</strong> Initialises each directed edge (i→j) as a hidden vector combining atom-type embeddings of src and dst with the RBF of the distance.</li>
+      <li><strong>InteractionBlock (×num_blocks):</strong> For each edge (i→j), aggregates angle-weighted messages from all k→i edges using the SBF. Updates the edge embedding with both the angular aggregate (gated by SBF low-rank projection) and a direct RBF gate. Residual layers before and after.</li>
+      <li><strong>OutputBlock (×num_blocks+1):</strong> After each interaction (and once before), maps edge embeddings → per-atom contributions (gated by RBF, scatter to dst nodes) → MLP → global add pool → partial output. Final prediction is the sum of all output block contributions.</li>
     </ul>
-    <p><strong>Key property:</strong> DimeNet++ is SE(3)-invariant (rotation, translation, and reflection) because it only uses distances and angles as inputs. It is generally more accurate than SchNet for systems where angular geometry matters (e.g., octahedral vs. tetrahedral metal coordination).</p>
+    <p><strong>Key property:</strong> SE(3)-invariant (distances and angles only). Generally most accurate for systems where angular geometry is decisive, such as octahedral vs. square-pyramidal Ti coordination that controls comonomer selectivity (ΔΔG).</p>
   </div>
 
   <h3>Packages</h3>
   <div class="packages">
     <table>
-      <tr><td>torch</td><td><span class="req-label req-core">core</span></td><td>Neural network and autograd.</td></tr>
-      <tr><td>torch_geometric</td><td><span class="req-label req-core">core</span></td><td>Provides the <code>DimeNetPlusPlus</code> model class from <code>torch_geometric.nn.models</code>. Used as the backbone; a custom MLP head is added on top.</td></tr>
-      <tr><td>torch-cluster</td><td><span class="req-label req-core">core</span></td><td>Required by PyG's DimeNet++ to compute angular triplets (k, j, i) from the edge list. Must be installed separately — see warning above.</td></tr>
+      <tr><td>torch</td><td><span class="req-label req-core">core</span></td><td>Neural network layers, <code>scatter_add_</code> for triplet aggregation, autograd.</td></tr>
+      <tr><td>torch_geometric</td><td><span class="req-label req-core">core</span></td><td><code>global_add_pool</code> for molecule-level readout in each output block. No <code>MessagePassing</code> base class used — the interaction is implemented manually.</td></tr>
+      <tr><td>numpy</td><td><span class="req-label req-core">core</span></td><td>Pure-NumPy <code>compute_triplets()</code> builds <code>idx_kj</code>/<code>idx_ji</code> at graph-construction time.</td></tr>
     </table>
   </div>
 
@@ -688,47 +694,55 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
     <tbody>
       <tr>
         <td class="key">hidden_channels</td><td class="type">int</td><td class="default">128</td>
-        <td>Embedding width for atom representations inside DimeNet++ interaction blocks.</td>
+        <td>Width of edge embeddings throughout all interaction blocks.</td>
       </tr>
       <tr>
         <td class="key">out_channels</td><td class="type">int</td><td class="default">64</td>
-        <td>Dimension of the output embedding produced by the DimeNet++ backbone, before the task-specific MLP head.</td>
+        <td><em>Unused in the custom implementation — kept for config file compatibility.</em> The output path is controlled by <code>out_emb_channels</code>.</td>
       </tr>
       <tr>
         <td class="key">num_blocks</td><td class="type">int</td><td class="default">4</td>
-        <td>Number of interaction blocks. Each block mixes pairwise distance and angular (three-body) messages.</td>
+        <td>Number of interaction blocks. Each block refines edge embeddings using angular triplet messages. A corresponding output block is added for each interaction block plus one initial block.</td>
       </tr>
       <tr>
         <td class="key">int_emb_size</td><td class="type">int</td><td class="default">64</td>
-        <td>Embedding size used internally in interaction blocks for the bilinear interaction layer that combines radial and spherical bases.</td>
+        <td>Intermediate embedding size for aggregating triplet messages inside each interaction block.</td>
       </tr>
       <tr>
         <td class="key">basis_emb_size</td><td class="type">int</td><td class="default">8</td>
-        <td>Embedding size for the basis representations (radial and spherical) projected before entering the bilinear layer.</td>
+        <td>Low-rank projection size for the SBF and RBF basis inside each interaction block. Reduces the parameter count of the bilinear basis-gating layers.</td>
       </tr>
       <tr>
         <td class="key">out_emb_channels</td><td class="type">int</td><td class="default">256</td>
-        <td>Hidden width of the output embedding blocks (the per-block output transformation before summing contributions across blocks).</td>
+        <td>Width of the per-atom output MLP in each output block. A larger value gives more expressive per-atom predictions. Each output block contributes an additive term to the final prediction.</td>
       </tr>
       <tr>
         <td class="key">num_spherical</td><td class="type">int</td><td class="default">7</td>
-        <td>Number of spherical Fourier-Bessel basis functions used to encode bond angles. Higher values capture finer angular resolution.</td>
+        <td>Number of Legendre polynomial orders used in the angle basis. Higher values capture finer angular resolution. Affects the SBF feature dimension: <code>num_radial × num_spherical</code>.</td>
       </tr>
       <tr>
         <td class="key">num_radial</td><td class="type">int</td><td class="default">6</td>
-        <td>Number of radial envelope Bessel basis functions used to encode interatomic distances. Higher values capture finer distance resolution.</td>
+        <td>Number of Bessel radial basis functions. Higher values capture finer distance resolution. Affects both the RBF dimension and the SBF feature dimension.</td>
+      </tr>
+      <tr>
+        <td class="key">envelope_exponent</td><td class="type">int</td><td class="default">5</td>
+        <td>Polynomial exponent of the smooth cutoff envelope u(d/c). Controls how sharply the Bessel basis decays to zero at the cutoff. The default of 5 matches the original DimeNet++ paper.</td>
       </tr>
     </tbody>
   </table>
 
+  <div class="warning">
+    <strong>Cutoff must match the data config.</strong> The Bessel basis is parameterised by the cutoff radius. <code>train.py</code> always passes <code>data.cutoff</code> to the model — the model-level cutoff in older configs is ignored. Ensure <code>data.cutoff</code> in <code>dimenet.yaml</code> matches the cutoff used when building the graph cache.
+  </div>
+
   <h3>Workflow</h3>
   <div class="workflow">
     <ol>
-      <li><strong>Graph construction:</strong> Same featurisation pipeline as SchNet. The <code>data.cutoff</code> is passed to the DimeNet++ backbone at runtime. DimeNet++ internally constructs angular triplets (k, j, i) on-the-fly using <code>torch-cluster</code>.</li>
+      <li><strong>Graph construction:</strong> Same as SchNet, plus <code>featurize.compute_triplets()</code> is called once per molecule to build <code>idx_kj</code> and <code>idx_ji</code>. These are stored in the cached <code>.pt</code> file and loaded automatically by <code>CatalystGraphDataset</code>.</li>
       <li><strong>CV loop:</strong> Fresh model per fold, same as SchNet.</li>
-      <li><strong>Training (per fold):</strong> The DimeNet++ backbone receives atomic numbers (<code>z</code>), 3D positions (<code>pos</code>), and batch indices. It runs directional message passing across <code>num_blocks</code> interaction blocks incorporating angular information, producing a graph-level embedding of size <code>out_channels</code>. A 2-layer MLP head (SiLU activation, dropout 0.1) maps this to target predictions.</li>
-      <li><strong>Optimiser:</strong> Adam + <code>ReduceLROnPlateau</code>, same as SchNet. <code>batch_size: 8</code> is recommended due to high memory usage.</li>
-      <li><strong>Uncertainty (mc_dropout):</strong> Dropout 0.1 is hardcoded in the output head. Same MC procedure as SchNet.</li>
+      <li><strong>Training (per fold):</strong> For each batch, the Bessel RBF is computed from <code>edge_len</code>, the SBF from <code>edge_len[idx_kj]</code> and <code>cos_angle</code>. The embedding block initialises edge states; each interaction block refines them using angular triplet messages; each output block contributes a partial graph-level prediction. Final prediction = sum of all output block contributions.</li>
+      <li><strong>Optimiser:</strong> Adam + <code>ReduceLROnPlateau</code>. Use <code>batch_size: 8</code> due to the larger number of triplets (≈ 30k per molecule at cutoff 5 Å).</li>
+      <li><strong>Uncertainty (mc_dropout):</strong> Dropout 0.1 is hardcoded in each output block's MLP. Same MC dropout procedure as SchNet.</li>
       <li><strong>Aggregation and outputs:</strong> Same as SchNet.</li>
     </ol>
   </div>
@@ -1055,6 +1069,166 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
       </tr>
     </tbody>
   </table>
+
+
+  <!-- ════════════════════ HPO ════════════════════ -->
+  <h2 id="hpo">Hyperparameter Optimisation (HPO)</h2>
+  <p><strong>Script:</strong> <code>scripts/hpo.py</code> &nbsp;|&nbsp; <strong>Backend:</strong> <a href="https://optuna.readthedocs.io/" style="color:#2b6cb0">Optuna</a></p>
+  <p>Automatically searches the hyperparameter space for any of the six supported models using Bayesian optimisation (TPE sampler) with median pruning. GNN folds report intermediate RMSE values after each fold so unpromising trials are pruned early. Baseline (RF/XGBoost) trials reuse SOAP descriptors when the same <code>(rcut, nmax, lmax)</code> combination is encountered in consecutive trials.</p>
+
+  <h3>How it works</h3>
+  <div class="how-it-works">
+    <ul>
+      <li><strong>Sampler:</strong> <code>TPESampler(seed)</code> — Tree-structured Parzen Estimator; models the distribution of good vs. bad hyperparameters and samples candidates from the promising region.</li>
+      <li><strong>Pruner:</strong> <code>MedianPruner(n_startup_trials=5, n_warmup_steps=1)</code> — after 5 warm-up trials, any trial whose running RMSE (across folds) exceeds the median of completed trials is stopped early.</li>
+      <li><strong>GNN objective:</strong> runs <code>k</code>-fold cross-validation with an inline training loop (early stopping). Reports fold-level RMSE as intermediate values so the pruner can act between folds.</li>
+      <li><strong>Baseline objective:</strong> SOAP descriptors are cached in a dict keyed by <code>(round(rcut,3), nmax, lmax)</code>. Trials that revisit the same descriptor config reuse the cached arrays without re-computing.</li>
+      <li><strong>Output:</strong> the best trial's parameters are saved as flat JSON (<code>best_params.json</code>) and merged into a fully-resolved YAML config (<code>configs/&lt;model&gt;_best.yaml</code>) ready to pass directly to <code>scripts/train.py</code>.</li>
+      <li><strong>Resumable:</strong> pass <code>--storage sqlite:///hpo.db</code> to persist the study. Interrupted runs continue from where they left off.</li>
+    </ul>
+  </div>
+
+  <h3 id="hpo-search-spaces">Search spaces</h3>
+
+  <h4>SchNet</h4>
+  <table class="param-table">
+    <thead><tr><th>Parameter</th><th>Type</th><th>Range / Choices</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="key">hidden_channels</td><td class="type">categorical</td><td class="default">[64, 128, 256]</td><td>Node embedding width.</td></tr>
+      <tr><td class="key">num_filters</td><td class="type">categorical</td><td class="default">[64, 128, 256]</td><td>Filter bank width in each interaction.</td></tr>
+      <tr><td class="key">num_interactions</td><td class="type">int</td><td class="default">3 – 8</td><td>Number of interaction blocks.</td></tr>
+      <tr><td class="key">lr</td><td class="type">float (log)</td><td class="default">1e-4 – 5e-3</td><td>Adam learning rate.</td></tr>
+      <tr><td class="key">weight_decay</td><td class="type">float (log)</td><td class="default">1e-6 – 1e-3</td><td>L2 regularisation.</td></tr>
+      <tr><td class="key">batch_size</td><td class="type">categorical</td><td class="default">[8, 16, 32]</td><td>Training batch size.</td></tr>
+    </tbody>
+  </table>
+
+  <h4>DimeNet++</h4>
+  <table class="param-table">
+    <thead><tr><th>Parameter</th><th>Type</th><th>Range / Choices</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="key">hidden_channels</td><td class="type">categorical</td><td class="default">[64, 128, 256]</td><td>Edge embedding width.</td></tr>
+      <tr><td class="key">num_blocks</td><td class="type">int</td><td class="default">2 – 6</td><td>Interaction block depth.</td></tr>
+      <tr><td class="key">int_emb_size</td><td class="type">categorical</td><td class="default">[32, 64, 128]</td><td>Intermediate aggregation size.</td></tr>
+      <tr><td class="key">basis_emb_size</td><td class="type">categorical</td><td class="default">[4, 8, 16]</td><td>Low-rank basis projection size.</td></tr>
+      <tr><td class="key">out_emb_channels</td><td class="type">categorical</td><td class="default">[128, 256, 512]</td><td>Per-atom output embedding width.</td></tr>
+      <tr><td class="key">num_spherical</td><td class="type">int</td><td class="default">5 – 10</td><td>Legendre polynomial orders.</td></tr>
+      <tr><td class="key">num_radial</td><td class="type">int</td><td class="default">4 – 8</td><td>Bessel radial basis functions.</td></tr>
+      <tr><td class="key">lr</td><td class="type">float (log)</td><td class="default">1e-4 – 5e-3</td><td>Adam learning rate.</td></tr>
+      <tr><td class="key">weight_decay</td><td class="type">float (log)</td><td class="default">1e-6 – 1e-3</td><td>L2 regularisation.</td></tr>
+      <tr><td class="key">batch_size</td><td class="type">categorical</td><td class="default">[4, 8, 16]</td><td>Training batch size (DimeNet++ is memory-heavy).</td></tr>
+    </tbody>
+  </table>
+
+  <h4>CGCNN</h4>
+  <table class="param-table">
+    <thead><tr><th>Parameter</th><th>Type</th><th>Range / Choices</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="key">atom_embed</td><td class="type">categorical</td><td class="default">[32, 64, 128]</td><td>Initial atom embedding size.</td></tr>
+      <tr><td class="key">hidden</td><td class="type">categorical</td><td class="default">[64, 128, 256]</td><td>Hidden layer width.</td></tr>
+      <tr><td class="key">n_layers</td><td class="type">int</td><td class="default">2 – 6</td><td>Number of CGConv layers.</td></tr>
+      <tr><td class="key">dropout</td><td class="type">float</td><td class="default">0.0 – 0.5</td><td>Dropout rate after pooling.</td></tr>
+      <tr><td class="key">lr</td><td class="type">float (log)</td><td class="default">1e-4 – 5e-3</td><td>Adam learning rate.</td></tr>
+      <tr><td class="key">weight_decay</td><td class="type">float (log)</td><td class="default">1e-6 – 1e-3</td><td>L2 regularisation.</td></tr>
+      <tr><td class="key">batch_size</td><td class="type">categorical</td><td class="default">[8, 16, 32]</td><td>Training batch size.</td></tr>
+    </tbody>
+  </table>
+
+  <h4>D-MPNN</h4>
+  <table class="param-table">
+    <thead><tr><th>Parameter</th><th>Type</th><th>Range / Choices</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="key">atom_embed</td><td class="type">categorical</td><td class="default">[32, 64, 128]</td><td>Initial atom embedding size.</td></tr>
+      <tr><td class="key">hidden</td><td class="type">categorical</td><td class="default">[128, 256, 512]</td><td>Edge hidden state width.</td></tr>
+      <tr><td class="key">n_steps</td><td class="type">int</td><td class="default">2 – 5</td><td>Message passing steps.</td></tr>
+      <tr><td class="key">dropout</td><td class="type">float</td><td class="default">0.0 – 0.5</td><td>Dropout rate.</td></tr>
+      <tr><td class="key">lr</td><td class="type">float (log)</td><td class="default">1e-4 – 5e-3</td><td>Adam learning rate.</td></tr>
+      <tr><td class="key">weight_decay</td><td class="type">float (log)</td><td class="default">1e-6 – 1e-3</td><td>L2 regularisation.</td></tr>
+      <tr><td class="key">batch_size</td><td class="type">categorical</td><td class="default">[8, 16, 32]</td><td>Training batch size.</td></tr>
+    </tbody>
+  </table>
+
+  <h4>Random Forest</h4>
+  <table class="param-table">
+    <thead><tr><th>Parameter</th><th>Type</th><th>Range / Choices</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="key">n_estimators</td><td class="type">int</td><td class="default">100 – 1000</td><td>Number of trees.</td></tr>
+      <tr><td class="key">max_depth</td><td class="type">int (+ None)</td><td class="default">3 – 20, or None</td><td>Maximum tree depth.</td></tr>
+      <tr><td class="key">min_samples_split</td><td class="type">int</td><td class="default">2 – 10</td><td>Minimum samples required to split a node.</td></tr>
+      <tr><td class="key">max_features</td><td class="type">categorical</td><td class="default">["sqrt", "log2", 1.0]</td><td>Feature subsampling strategy per split.</td></tr>
+      <tr><td class="key">soap_rcut</td><td class="type">float</td><td class="default">4.0 – 8.0</td><td>SOAP descriptor cutoff radius (Å).</td></tr>
+      <tr><td class="key">soap_nmax</td><td class="type">int</td><td class="default">4 – 12</td><td>Radial basis functions per species pair.</td></tr>
+      <tr><td class="key">soap_lmax</td><td class="type">int</td><td class="default">4 – 9</td><td>Maximum angular momentum quantum number.</td></tr>
+    </tbody>
+  </table>
+
+  <h4>XGBoost</h4>
+  <table class="param-table">
+    <thead><tr><th>Parameter</th><th>Type</th><th>Range / Choices</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="key">n_estimators</td><td class="type">int</td><td class="default">100 – 1000</td><td>Boosting rounds.</td></tr>
+      <tr><td class="key">max_depth</td><td class="type">int</td><td class="default">3 – 10</td><td>Maximum tree depth.</td></tr>
+      <tr><td class="key">learning_rate</td><td class="type">float (log)</td><td class="default">1e-3 – 0.3</td><td>Gradient step size (shrinkage).</td></tr>
+      <tr><td class="key">subsample</td><td class="type">float</td><td class="default">0.5 – 1.0</td><td>Row subsampling ratio per tree.</td></tr>
+      <tr><td class="key">colsample_bytree</td><td class="type">float</td><td class="default">0.5 – 1.0</td><td>Column subsampling ratio per tree.</td></tr>
+      <tr><td class="key">reg_alpha</td><td class="type">float (log)</td><td class="default">1e-8 – 1.0</td><td>L1 regularisation (lasso).</td></tr>
+      <tr><td class="key">reg_lambda</td><td class="type">float (log)</td><td class="default">1e-8 – 1.0</td><td>L2 regularisation (ridge).</td></tr>
+      <tr><td class="key">soap_rcut</td><td class="type">float</td><td class="default">4.0 – 8.0</td><td>SOAP descriptor cutoff radius (Å).</td></tr>
+      <tr><td class="key">soap_nmax</td><td class="type">int</td><td class="default">4 – 12</td><td>Radial basis functions per species pair.</td></tr>
+      <tr><td class="key">soap_lmax</td><td class="type">int</td><td class="default">4 – 9</td><td>Maximum angular momentum quantum number.</td></tr>
+    </tbody>
+  </table>
+
+  <h3 id="hpo-cli">CLI reference</h3>
+  <table class="param-table">
+    <thead><tr><th>Argument</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="key">--model</td><td class="default">required</td><td>One of <code>schnet</code>, <code>dimenet</code>, <code>cgcnn</code>, <code>mpnn</code>, <code>rf</code>, <code>xgboost</code>.</td></tr>
+      <tr><td class="key">--target</td><td class="default">Mw</td><td>One or more target column names from <code>properties.csv</code>.</td></tr>
+      <tr><td class="key">--config</td><td class="default">None</td><td>Base YAML config; HPO overrides the hyperparameter keys while keeping fixed settings (device, epochs, etc.).</td></tr>
+      <tr><td class="key">--n-trials</td><td class="default">50</td><td>Total number of Optuna trials to run.</td></tr>
+      <tr><td class="key">--cv</td><td class="default">kfold</td><td>Cross-validation strategy used inside each trial (<code>kfold</code> | <code>loocv</code> | <code>scaffold</code>).</td></tr>
+      <tr><td class="key">--k</td><td class="default">5</td><td>Number of folds for <code>kfold</code> / <code>scaffold</code> mode.</td></tr>
+      <tr><td class="key">--output-dir</td><td class="default">results/&lt;model&gt;/hpo</td><td>Directory for output files.</td></tr>
+      <tr><td class="key">--storage</td><td class="default">None</td><td>Optuna storage URL, e.g. <code>sqlite:///hpo.db</code>. Enables resumable studies.</td></tr>
+      <tr><td class="key">--study-name</td><td class="default">&lt;model&gt;_hpo</td><td>Optuna study name (used with <code>--storage</code> for persistence).</td></tr>
+      <tr><td class="key">--seed</td><td class="default">42</td><td>Random seed for the TPE sampler and data splits.</td></tr>
+      <tr><td class="key">--device</td><td class="default">auto</td><td>GNN device override (<code>cpu</code> | <code>cuda</code>).</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Example commands</h3>
+<pre><code># Optimise SchNet for Mw (50 trials, 5-fold CV)
+python scripts/hpo.py --model schnet --target Mw --config configs/schnet.yaml --n-trials 50
+
+# Optimise DimeNet++ for Mw + Mn, resumable
+python scripts/hpo.py --model dimenet --target Mw Mn --config configs/dimenet.yaml \
+    --n-trials 60 --storage sqlite:///hpo.db --study-name dimenet_hpo
+
+# Optimise Random Forest (includes SOAP descriptor search)
+python scripts/hpo.py --model rf --target Mw Mn comonomer_affinity \
+    --config configs/baseline.yaml --n-trials 80
+
+# Then train with the best config (written automatically)
+python scripts/train.py --model schnet --target Mw --config configs/schnet_best.yaml</code></pre>
+
+  <h3>Output files</h3>
+  <div class="output-list">
+    <dl>
+      <dt>results/&lt;model&gt;/hpo/best_params.json</dt>
+      <dd>Flat dict of best hyperparameter values from Optuna.</dd>
+      <dt>configs/&lt;model&gt;_best.yaml</dt>
+      <dd>Fully-resolved YAML config with best params merged in. Pass directly to <code>scripts/train.py --config</code>.</dd>
+      <dt>results/&lt;model&gt;/hpo/optimization_history.png</dt>
+      <dd>Trial-by-trial objective value plot from Optuna visualisation.</dd>
+      <dt>results/&lt;model&gt;/hpo/param_importance.png</dt>
+      <dd>Hyperparameter importance plot (fANOVA). Identifies which parameters matter most.</dd>
+    </dl>
+  </div>
+
+  <div class="note">
+    <strong>Tip:</strong> Use <code>--cv kfold --k 3</code> for fast exploration (fewer trials needed) and then run a final <code>loocv</code> evaluation with the best config to get accurate held-out metrics for your dataset size.
+  </div>
 
 
   <!-- ════════════════════ VAE ════════════════════ -->

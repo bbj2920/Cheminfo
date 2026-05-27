@@ -47,6 +47,9 @@ _PERIOD_ENDS = [2, 10, 18, 36, 54, 86, 118]
 
 ATOM_FEAT_DIM = 14  # 7 (period) + 4 (block) + 3 (EN, cov_r, log_mass)
 
+# Bump this when xyz_to_data output changes so the graph cache is invalidated.
+FEATURIZE_VERSION = 2
+
 
 def _period(Z: int) -> int:
     for p, end in enumerate(_PERIOD_ENDS, 1):
@@ -95,6 +98,51 @@ def gaussian_basis(
     width = (d_max - d_min) / max(n_centers - 1, 1)
     return np.exp(-((distances[:, None] - centers[None, :]) ** 2) / (2 * width ** 2)).astype(
         np.float32
+    )
+
+
+# ---------------------------------------------------------------------------
+# Triplet indices for DimeNet++ (angle interactions)
+# ---------------------------------------------------------------------------
+
+def compute_triplets(
+    src: np.ndarray,
+    dst: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Build triplet index arrays from a directed edge list.
+
+    For each directed edge e = (src[e] → dst[e]), finds all edges
+    f = (src[f] → dst[f]) where dst[f] == src[e] and src[f] != dst[e].
+    The triplet is src[f] → src[e] → dst[e], with the angle at src[e].
+
+    Returns
+    -------
+    idx_kj : int64 [T]  edge indices of the incoming k→i edges
+    idx_ji : int64 [T]  edge indices of the outgoing i→j edges
+    """
+    n_edges = len(src)
+
+    # incoming[node] = list of edge indices whose dst == node
+    incoming: dict[int, list[int]] = {}
+    for e in range(n_edges):
+        d = int(dst[e])
+        if d not in incoming:
+            incoming[d] = []
+        incoming[d].append(e)
+
+    kj_list: list[int] = []
+    ji_list: list[int] = []
+    for e_ji in range(n_edges):
+        mid = int(src[e_ji])  # middle (angle) atom
+        out = int(dst[e_ji])  # outgoing atom
+        for e_ki in incoming.get(mid, []):
+            if int(src[e_ki]) != out:  # exclude back-edge
+                kj_list.append(e_ki)
+                ji_list.append(e_ji)
+
+    return (
+        np.array(kj_list, dtype=np.int64),
+        np.array(ji_list, dtype=np.int64),
     )
 
 
@@ -149,6 +197,8 @@ def xyz_to_data(
     edge_gauss = gaussian_basis(distances, d_min=0.0, d_max=cutoff, n_centers=n_gaussians)
     unit_vecs = D_vecs / (distances[:, None] + 1e-8)
 
+    idx_kj, idx_ji = compute_triplets(src, dst)
+
     data = Data(
         z=torch.from_numpy(Z).long(),
         pos=torch.tensor(pos_np, dtype=torch.float),
@@ -158,6 +208,8 @@ def xyz_to_data(
         edge_len=torch.tensor(distances, dtype=torch.float),
         edge_vec=torch.tensor(unit_vecs.astype(np.float32), dtype=torch.float),
         rev_idx=torch.tensor(rev_idx, dtype=torch.long),
+        idx_kj=torch.from_numpy(idx_kj),
+        idx_ji=torch.from_numpy(idx_ji),
         num_nodes=len(Z),
         name=name,
     )

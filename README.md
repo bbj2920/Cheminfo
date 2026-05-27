@@ -10,7 +10,7 @@ structures, and propose new catalyst candidates via inverse design.
 | `rf` | Random Forest on SOAP descriptors |
 | `xgboost` | XGBoost on SOAP descriptors |
 | `schnet` | SchNet (3D GNN, distance-based) |
-| `dimenet` | DimeNet++ (3D GNN + angular) |
+| `dimenet` | DimeNet++ (3D GNN + angular); custom pure-PyTorch, no `torch-cluster` needed |
 | `cgcnn` | Crystal Graph CNN |
 | `mpnn` | Directed MPNN (D-MPNN) |
 | VAE | Graph VAE + Bayesian Optimisation for inverse design |
@@ -47,36 +47,17 @@ pip install torch --index-url https://download.pytorch.org/whl/cpu
 
 ### 3. Install PyTorch Geometric (PyG)
 
-PyG's C++ extensions (`torch-scatter`, `torch-sparse`, `torch-cluster`) are normally
-served from the PyG wheel server. If you cannot access it, choose one of the two
-alternatives below.
-
-#### Option A — conda (recommended if PyG wheel server is blocked)
-
-```bash
-conda install pyg pytorch-scatter pytorch-sparse pytorch-cluster -c pyg
-```
-
-#### Option B — pip, no C++ extensions (skip DimeNet++)
-
-All models except DimeNet++ run without any C++ extensions. `torch-geometric` itself
-is available on PyPI:
+`torch-geometric` itself is on PyPI and requires no C++ extensions:
 
 ```bash
 pip install torch-geometric
 ```
 
-> **Note:** `torch-scatter` and `torch-sparse` are not used anywhere in this
-> codebase. `torch-cluster` is only required by DimeNet++. If you do not need
-> DimeNet++, this option covers everything else.
-
-#### Option C — build from source (fully offline)
-
-Requires a C++ compiler and a CUDA toolkit version that matches your PyTorch install.
-
-```bash
-pip install torch-cluster --no-build-isolation
-```
+> **Note:** `torch-scatter`, `torch-sparse`, and `torch-cluster` are **not required**
+> by any model in this codebase. DimeNet++ uses a custom pure-PyTorch implementation
+> that precomputes triplet indices with NumPy at graph-build time — no C++ extensions needed.
+> This makes the pipeline fully compatible with isolated cluster environments that only
+> allow standard PyPI packages.
 
 ### 4. Install remaining dependencies
 
@@ -90,11 +71,12 @@ pip install -r requirements.txt
 |---|---|
 | `xgboost` | XGBoost model |
 | `shap` | SOAP feature importance (RF / XGBoost) |
+| `optuna` | Hyperparameter optimisation (`scripts/hpo.py`) |
 | `botorch gpytorch` | Inverse design (Bayesian optimisation) |
 | `umap-learn` | Latent space UMAP visualisation (VAE) |
 
 ```bash
-pip install xgboost shap botorch gpytorch umap-learn
+pip install xgboost shap optuna botorch gpytorch umap-learn
 ```
 
 ---
@@ -161,6 +143,39 @@ python scripts/inverse_design.py \
 
 Output: `results/inverse_design/candidates.json` with atom compositions and predicted properties.
 
+### Hyperparameter optimisation
+
+`scripts/hpo.py` uses [Optuna](https://optuna.readthedocs.io/) (TPE sampler + median pruner)
+to search the hyperparameter space for any supported model. GNN trials report fold-level
+RMSE so unpromising trials are pruned early. RF/XGBoost trials co-optimise SOAP descriptor
+parameters alongside model parameters, with an internal cache to avoid redundant descriptor
+recomputation.
+
+```bash
+# Optimise SchNet for Mw (50 trials, 5-fold CV)
+python scripts/hpo.py --model schnet --target Mw --config configs/schnet.yaml --n-trials 50
+
+# Optimise DimeNet++ for Mw + Mn, resumable across interruptions
+python scripts/hpo.py --model dimenet --target Mw Mn --config configs/dimenet.yaml \
+    --n-trials 60 --storage sqlite:///hpo.db --study-name dimenet_hpo
+
+# Optimise Random Forest (searches SOAP params too)
+python scripts/hpo.py --model rf --target Mw Mn comonomer_affinity \
+    --config configs/baseline.yaml --n-trials 80
+
+# Train with the best config (written automatically after HPO)
+python scripts/train.py --model schnet --target Mw --config configs/schnet_best.yaml
+```
+
+HPO outputs:
+
+| File | Description |
+|---|---|
+| `results/<model>/hpo/best_params.json` | Flat dict of best hyperparameter values |
+| `configs/<model>_best.yaml` | Fully-resolved config ready for `train.py` |
+| `results/<model>/hpo/optimization_history.png` | Trial-by-trial objective value |
+| `results/<model>/hpo/param_importance.png` | fANOVA hyperparameter importance |
+
 ### HPC cluster (SLURM)
 
 ```bash
@@ -182,6 +197,10 @@ results/
 │   ├── parity_Mw.png         # predicted vs actual
 │   ├── y_true.npy
 │   └── y_pred.npy
+├── schnet/hpo/               # written by scripts/hpo.py
+│   ├── best_params.json
+│   ├── optimization_history.png
+│   └── param_importance.png
 ├── comparison/
 │   ├── comparison_table.csv  # all models × all targets
 │   └── comparison_R2.png
@@ -189,6 +208,9 @@ results/
     ├── vae_checkpoint.pt
     ├── latent_vectors.npy
     └── umap/
+
+configs/
+└── schnet_best.yaml          # best config written after HPO
 ```
 
 ---

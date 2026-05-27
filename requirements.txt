@@ -10,11 +10,12 @@
 #   pip install torch --index-url https://download.pytorch.org/whl/cu121   # CUDA 12.1
 #   pip install torch --index-url https://download.pytorch.org/whl/cpu     # CPU only
 #
-# Step 2 — Install PyG matching your PyTorch + CUDA:
+# Step 2 — Install PyG (PyPI only, no C++ extensions required):
 #   pip install torch-geometric
-#   pip install torch-scatter torch-sparse torch-cluster \
-#       -f https://data.pyg.org/whl/torch-<VERSION>+cu<CUDA>.html
-#   e.g.: https://data.pyg.org/whl/torch-2.1.0+cu118.html
+#
+#   torch-scatter, torch-sparse, and torch-cluster are NOT needed.
+#   DimeNet++ uses a custom pure-PyTorch implementation that requires
+#   only torch and torch-geometric.
 #
 # Step 3 — Install everything else:
 #   pip install -r requirements.txt
@@ -54,6 +55,3 @@ tqdm>=4.66.0
 # --- NOT listed here (install manually per Steps 1-2 above) ---
 # torch
 # torch-geometric
-# torch-scatter
-# torch-sparse
-# torch-cluster

@@ -11,7 +11,11 @@
       "PowerShell(conda *)",
       "Bash(wsl python3 *)",
       "Bash(wsl bash *)",
-      "Read(//home/**)"
+      "Read(//home/**)",
+      "PowerShell(& \"$env:USERPROFILE\\\\miniconda3\\\\Scripts\\\\conda.exe\" info --envs 2>$null; & \"C:\\\\ProgramData\\\\miniconda3\\\\Scripts\\\\conda.exe\" info --envs 2>$null)",
+      "Bash(command -v wsl)",
+      "Bash(wsl.exe --list --quiet)",
+      "Bash(wsl.exe *)"
     ]
   }
 }
