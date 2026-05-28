@@ -20,7 +20,13 @@ import math
 
 import torch
 import torch.nn as nn
-from torch_geometric.nn import global_add_pool
+
+
+def _global_add_pool(x: torch.Tensor, batch: torch.Tensor) -> torch.Tensor:
+    """Sum node features per graph. Pure PyTorch, no torch_geometric.nn needed."""
+    size = int(batch.max().item() + 1)
+    out = x.new_zeros(size, x.size(-1))
+    return out.scatter_add_(0, batch.unsqueeze(-1).expand_as(x), x)
 
 
 # ---------------------------------------------------------------------------
@@ -222,7 +228,7 @@ class _OutputBlock(nn.Module):
             x = res(x)
         x = self.lin_out(self.act(x))                                   # [N, n_targets]
 
-        return global_add_pool(x, batch)                                # [B, n_targets]
+        return _global_add_pool(x, batch)                               # [B, n_targets]
 
 
 # ---------------------------------------------------------------------------

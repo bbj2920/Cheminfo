@@ -20,7 +20,14 @@ from __future__ import annotations
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from torch_geometric.nn import CGConv, global_mean_pool
+from torch_geometric.nn.conv import CGConv
+
+
+def _global_mean_pool(x: torch.Tensor, batch: torch.Tensor) -> torch.Tensor:
+    size = int(batch.max().item() + 1)
+    count = x.new_zeros(size).scatter_add_(0, batch, torch.ones(batch.size(0), dtype=x.dtype, device=x.device))
+    out = x.new_zeros(size, x.size(-1)).scatter_add_(0, batch.unsqueeze(-1).expand_as(x), x)
+    return out / count.clamp(min=1).unsqueeze(-1)
 
 from src.data.featurize import ATOM_FEAT_DIM
 
@@ -44,7 +51,7 @@ class _GNNEncoder(nn.Module):
         x = self.input_proj(torch.cat([emb, data.x], dim=-1))
         for conv, act in zip(self.convs, self.acts):
             x = act(conv(x, data.edge_index, data.edge_attr))
-        g = global_mean_pool(x, data.batch)   # [B, hidden]
+        g = _global_mean_pool(x, data.batch)  # [B, hidden]
         return self.mu_layer(g), self.logvar_layer(g)
 
 

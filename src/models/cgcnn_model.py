@@ -12,7 +12,14 @@ Readout        : global mean pooling → MLP head
 from __future__ import annotations
 import torch
 import torch.nn as nn
-from torch_geometric.nn import CGConv, global_mean_pool
+from torch_geometric.nn.conv import CGConv
+
+
+def _global_mean_pool(x: torch.Tensor, batch: torch.Tensor) -> torch.Tensor:
+    size = int(batch.max().item() + 1)
+    count = x.new_zeros(size).scatter_add_(0, batch, torch.ones(batch.size(0), dtype=x.dtype, device=x.device))
+    out = x.new_zeros(size, x.size(-1)).scatter_add_(0, batch.unsqueeze(-1).expand_as(x), x)
+    return out / count.clamp(min=1).unsqueeze(-1)
 
 from src.data.featurize import ATOM_FEAT_DIM
 
@@ -73,5 +80,5 @@ class CGCNNRegressor(nn.Module):
         for conv, act, drop in zip(self.convs, self.acts, self.drops):
             x = drop(act(conv(x, data.edge_index, data.edge_attr)))
 
-        x = global_mean_pool(x, data.batch)        # [B, hidden]
+        x = _global_mean_pool(x, data.batch)        # [B, hidden]
         return self.head(x)
