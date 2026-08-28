@@ -1,32 +1,52 @@
+# Random Forest on descriptors.
+#
+#     python scripts/run.py configs/rf.yaml
+
 model:
   name: rf
   n_estimators: 500
   max_depth: null        # null = unlimited
   min_samples_leaf: 1
+  pca_components: 32     # reduce descriptors to 32 PCA comps (fit per fold).
+                         # Trees tolerate wide input better than GPR, but raw
+                         # SOAP is thousands of dims — set null to disable.
 
 data:
-  xyz_dir: C:/Users/bbj29/Desktop/Byeongjin/projects/Cheminfo/data/xyz
-  properties_csv: C:/Users/bbj29/Desktop/Byeongjin/projects/Cheminfo/data/properties.csv
+  xyz_dir: data/test50/xyz
+  properties_csv: data/test50/properties.csv
   targets:
     - Mw
-    - Mn
-    # - comonomer_affinity
+    - xH
   scaffold_col: null
+  descriptor: soap       # soap | pretrained (frozen MACE encoder, needs mace-torch)
+  features:              # CSV columns appended to the descriptor matrix:
+    - temperature_K      # reaction conditions, DFT/steric descriptors, …
+    - pressure_bar
 
 split:
-  mode: kfold
+  mode: repeated_kfold   # loocv | kfold | repeated_kfold | scaffold
   k: 5
+  n_repeats: 5           # repeated_kfold only: 5×5-fold removes split luck
   seed: 42
 
 scaling:
-  targets: standard      # standard | minmax | none
+  targets: log-standard  # standard | minmax | log | log-standard | none
+                         # log-standard recommended for Mw/Mn (log-distributed)
 
 soap:
   rcut: 6.0
   nmax: 8
   lmax: 6
   sigma: 0.5
+  center: metal          # all | metal — metal-centered SOAP keeps the
+                         # catalytic centre from being averaged away
   n_jobs: -1             # -1 = all CPUs
+
+# Only used when data.descriptor: pretrained
+pretrained:
+  model: mace_off        # mace_off | mace_mp | path/to/checkpoint.model
+  pool: mean+metal       # mean | metal | mean+metal
+  device: cpu
 
 uncertainty:
   method: ensemble       # ensemble | none  (mc_dropout not supported for RF)

@@ -9,13 +9,13 @@
 #SBATCH --gres=gpu:1           # remove this line for CPU-only clusters
 
 # Usage:
-#   sbatch slurm/train_job.sh schnet Mw configs/schnet.yaml
-#   sbatch slurm/train_job.sh rf "Mw Mn" configs/baseline.yaml
+#   sbatch slurm/train_job.sh configs/schnet.yaml
+#   sbatch slurm/train_job.sh configs/comenet.yaml
+#
+# All settings (model, targets, CV, scaling, uncertainty, output dir) come
+# from the YAML config — no CLI flags needed.
 
-MODEL=${1:-schnet}
-TARGETS=${2:-Mw}
-CONFIG=${3:-configs/schnet.yaml}
-CV=${4:-loocv}
+CONFIG=${1:-configs/schnet.yaml}
 
 PROJECT_DIR="$HOME/projects/Cheminfo"
 cd "$PROJECT_DIR" || exit 1
@@ -25,12 +25,4 @@ conda activate cheminfo
 
 mkdir -p slurm_logs
 
-python scripts/train.py \
-    --model "$MODEL" \
-    --target $TARGETS \
-    --config "$CONFIG" \
-    --xyz-dir data/xyz \
-    --properties data/properties.csv \
-    --cv "$CV" \
-    --device cuda \
-    --output-dir "results/${MODEL}/$(echo $TARGETS | tr ' ' '_')"
+python scripts/run.py "$CONFIG"

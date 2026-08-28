@@ -10,9 +10,10 @@ Workflow:
 Usage:
     python scripts/inverse_design.py \\
         --vae-dir results/vae \\
-        --Mw 200000 \\
-        --Mn 100000 \\
-        --comonomer_affinity 0.4 \\
+        --targets Mw Mn comonomer_affinity \\
+        --target Mw=200000 \\
+        --target Mn=100000 \\
+        --target comonomer_affinity=0.4 \\
         --n-candidates 10
 
 Constraints are soft (used as BO acquisition objective, not hard filters).
@@ -151,17 +152,32 @@ def main():
     parser.add_argument("--vae-dir", default="results/vae")
     parser.add_argument("--vae-config", default="configs/vae.yaml")
     parser.add_argument("--properties", default="data/properties.csv")
-    parser.add_argument("--targets", nargs="+", default=["Mw", "Mn", "comonomer_affinity"])
-    # Target property values (use NaN / omit for unconstrained)
-    parser.add_argument("--Mw", type=float, default=None)
-    parser.add_argument("--Mn", type=float, default=None)
-    parser.add_argument("--comonomer_affinity", type=float, default=None)
+    parser.add_argument("--targets", nargs="+", default=None,
+                        help="Target columns; overrides data.targets in the VAE config")
+    # Desired target values (omit a target to leave it unconstrained)
+    parser.add_argument("--target", action="append", default=[], metavar="NAME=VALUE",
+                        help="Desired value for a target, e.g. --target Mw=200000 "
+                             "(repeatable; NAME must appear in --targets)")
     parser.add_argument("--n-candidates", type=int, default=10)
+    parser.add_argument("--allowed-elements", nargs="+", default=None,
+                        help="Restrict decoded compositions to these elements "
+                             "(symbols like C H O Ti, or atomic numbers). Defaults "
+                             "to the training element set in "
+                             "<vae-dir>/allowed_elements.json if present.")
+    parser.add_argument("--allow-all-elements", action="store_true",
+                        help="Disable element restriction (allow any element up to "
+                             "the decoder vocabulary). Overrides --allowed-elements.")
     parser.add_argument("--output-dir", default="results/inverse_design")
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args()
 
     vae_dir = Path(args.vae_dir)
+
+    # CLI --targets overrides config data.targets; fall back to legacy default
+    with open(args.vae_config) as f:
+        vae_cfg = yaml.safe_load(f) or {}
+    targets = (args.targets or vae_cfg.get("data", {}).get("targets")
+               or ["Mw", "Mn", "comonomer_affinity"])
 
     # Load latent vectors and catalyst IDs
     latent_np = np.load(vae_dir / "latent_vectors.npy")
@@ -169,35 +185,59 @@ def main():
         ids = json.load(f)
 
     df = pd.read_csv(args.properties).set_index("catalyst_id")
-    properties_np = df.reindex(ids)[args.targets].values.astype(np.float32)
+    properties_np = df.reindex(ids)[targets].values.astype(np.float32)
 
-    # Build targets dict
+    # Build targets dict from --target NAME=VALUE pairs
     targets_dict = {}
-    for t in args.targets:
-        val = getattr(args, t, None)
-        if val is not None:
-            targets_dict[t] = val
+    for pair in args.target:
+        name, sep, val = pair.partition("=")
+        if not sep:
+            parser.error(f"--target must be NAME=VALUE, got '{pair}'")
+        if name not in targets:
+            parser.error(f"--target '{name}' is not in targets {targets}")
+        targets_dict[name] = float(val)
 
     if not targets_dict:
-        print("No target values specified. Use --Mw, --Mn, --comonomer_affinity flags.")
+        print("No target values specified. Use --target NAME=VALUE "
+              f"(NAME one of {targets}).")
         return
+
+    # Resolve allowed elements: CLI flag > training set file > unrestricted
+    from ase.data import atomic_numbers
+    allowed_z = None
+    if args.allow_all_elements:
+        allowed_z = None
+    elif args.allowed_elements:
+        allowed_z = [int(e) if e.isdigit() else atomic_numbers[e]
+                     for e in args.allowed_elements]
+    else:
+        elem_file = vae_dir / "allowed_elements.json"
+        if elem_file.exists():
+            with open(elem_file) as f:
+                allowed_z = json.load(f)
 
     print(f"Target properties: {targets_dict}")
     print(f"Known catalysts  : {len(ids)}")
     print(f"Latent dim       : {latent_np.shape[1]}")
+    if allowed_z is None:
+        print("Allowed elements : unrestricted (decoder may hallucinate elements)")
+    else:
+        from ase.data import chemical_symbols
+        syms = [chemical_symbols[z] for z in allowed_z if 0 < z < len(chemical_symbols)]
+        print(f"Allowed elements : {syms}")
 
     # Load VAE
-    model = load_vae(args.vae_dir, args.vae_config, len(args.targets), args.device)
+    model = load_vae(args.vae_dir, args.vae_config, len(targets), args.device)
 
     # Run BO
     z_candidates = run_bo(
-        latent_np, properties_np, targets_dict, args.targets,
+        latent_np, properties_np, targets_dict, targets,
         n_candidates=args.n_candidates, device=args.device,
     )
 
-    # Decode candidates → atom types
+    # Decode candidates → atom types (restricted to allowed_z when set)
     z_tensor = z_candidates.to(args.device)
-    atom_lists = model.decode_to_atoms(z_tensor)
+    atom_lists = model.decode_to_atoms(z_tensor, allowed_z=allowed_z)
 
     # Predict properties for candidates
     with torch.no_grad():
@@ -211,7 +251,7 @@ def main():
     print(f"{'#':>3}  {'Predicted properties'}")
     print(f"{'='*60}")
     for i, (atoms, props) in enumerate(zip(atom_lists, pred_props)):
-        prop_str = "  ".join(f"{t}={v:.3g}" for t, v in zip(args.targets, props))
+        prop_str = "  ".join(f"{t}={v:.3g}" for t, v in zip(targets, props))
         from ase.data import chemical_symbols
         atom_symbols = [chemical_symbols[z] if z < len(chemical_symbols) else "?" for z in atoms]
         from collections import Counter
@@ -222,7 +262,7 @@ def main():
             "candidate": i + 1,
             "composition": composition,
             "latent": z_candidates[i].tolist(),
-            **{t: float(v) for t, v in zip(args.targets, props)},
+            **{t: float(v) for t, v in zip(targets, props)},
         })
 
     with open(out / "candidates.json", "w") as f:

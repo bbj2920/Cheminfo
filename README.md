@@ -10,9 +10,11 @@ structures, and propose new catalyst candidates via inverse design.
 | `rf` | Random Forest on SOAP descriptors |
 | `xgboost` | XGBoost on SOAP descriptors |
 | `schnet` | SchNet (3D GNN, distance-based) |
-| `dimenet` | DimeNet++ (3D GNN + angular); custom pure-PyTorch, no `torch-cluster` needed |
+| `dimenet` | DimeNet++ (3D GNN, distance + angle); custom pure-PyTorch, no `torch-cluster` needed |
 | `cgcnn` | Crystal Graph CNN |
 | `mpnn` | Directed MPNN (D-MPNN) |
+| `spherenet` | SphereNet (distance + angle + dihedral torsion via explicit quads); custom pure-PyTorch |
+| `comenet` | CoMENet (distance + angle + twist angle per triplet via local frame); custom pure-PyTorch |
 | VAE | Graph VAE + Bayesian Optimisation for inverse design |
 
 ---
@@ -54,10 +56,10 @@ pip install torch-geometric
 ```
 
 > **Note:** `torch-scatter`, `torch-sparse`, and `torch-cluster` are **not required**
-> by any model in this codebase. DimeNet++ uses a custom pure-PyTorch implementation
-> that precomputes triplet indices with NumPy at graph-build time — no C++ extensions needed.
-> This makes the pipeline fully compatible with isolated cluster environments that only
-> allow standard PyPI packages.
+> by any model in this codebase. DimeNet++, SphereNet, and CoMENet all use custom
+> pure-PyTorch implementations that precompute triplet/quad/reference indices with NumPy
+> at graph-build time — no C++ extensions needed. This makes the pipeline fully compatible
+> with isolated cluster environments that only allow standard PyPI packages.
 
 ### 4. Install remaining dependencies
 
@@ -89,20 +91,43 @@ data/
 │   ├── cat001.xyz     # one file per catalyst, named by catalyst_id
 │   ├── cat002.xyz
 │   └── ...
-└── properties.csv     # columns: catalyst_id, Mw, Mn, comonomer_affinity, [scaffold]
+└── properties.csv     # columns: catalyst_id, targets, [scaffold], [optional feature columns]
 ```
 
-`properties.csv` example:
+`properties.csv` example (with optional reaction-condition feature columns):
 ```
-catalyst_id,Mw,Mn,comonomer_affinity,scaffold
-cat001,150000,72000,0.35,scaffold_A
-cat002,210000,105000,0.41,scaffold_A
-cat003,98000,49000,0.22,scaffold_B
+catalyst_id,Mw,Mn,comonomer_affinity,scaffold,temperature_K,pressure_bar,reaction_time_h
+cat001,150000,72000,0.35,scaffold_A,373.0,20.0,8.0
+cat002,210000,105000,0.41,scaffold_A,398.0,50.0,12.0
+cat003,98000,49000,0.22,scaffold_B,323.0,5.0,2.0
 ```
+
+Any numeric column in the CSV can be used as an input feature to the GNN (e.g. reaction temperature, pressure, HOMO/LUMO energies, binding energies). Missing values are imputed as the column mean.
 
 ---
 
 ## Usage
+
+### Add reaction conditions or computed properties as input features
+
+Any numeric column in `properties.csv` can be fused into the GNN as an additional input feature by listing it under `data.features` in the YAML config. The pipeline z-scores the listed columns across the full dataset (no leakage for input features) and concatenates the scaled vector with the graph embedding immediately before the output head (mid-fusion).
+
+```yaml
+data:
+  xyz_dir: data/xyz
+  properties_csv: data/properties.csv
+  targets:
+    - Mw
+  features:              # optional — omit or leave empty to use structure only
+    - temperature_K
+    - pressure_bar
+    - reaction_time_h
+    # any other numeric column: HOMO, LUMO, binding_energy, ...
+```
+
+When `features` is omitted the model behaves exactly as before. This option is supported by all six GNN models (SchNet, DimeNet++, CGCNN, D-MPNN, SphereNet, CoMENet).
+
+---
 
 ### Train a single model
 
@@ -116,6 +141,12 @@ python scripts/train.py --model rf --target Mw Mn comonomer_affinity --config co
 # D-MPNN, scaffold-stratified CV
 python scripts/train.py --model mpnn --target Mw --config configs/mpnn.yaml \
     --cv scaffold --scaffold-col scaffold
+
+# SphereNet (distance + angle + dihedral torsion)
+python scripts/train.py --model spherenet --target Mw --config configs/spherenet.yaml
+
+# CoMENet (distance + angle + local-frame twist angle)
+python scripts/train.py --model comenet --target Mw --config configs/comenet.yaml
 ```
 
 ### Benchmark all models
@@ -128,20 +159,65 @@ Produces `results/comparison/comparison_table.csv` and bar-chart plots.
 
 ### Train the VAE (inverse design)
 
+Targets are read from `data.targets` in the config; `--targets` overrides them on the CLI.
+
 ```bash
+python scripts/train_vae.py --config configs/vae.yaml
+# or override the config:
 python scripts/train_vae.py --config configs/vae.yaml --targets Mw Mn comonomer_affinity
 ```
 
 ### Inverse design: propose new catalysts
 
+Desired property values are given as repeatable `--target NAME=VALUE` pairs, where each
+`NAME` must be one of the model's targets (`data.targets` in the VAE config, or `--targets`).
+
 ```bash
 python scripts/inverse_design.py \
-    --Mw 200000 \
-    --comonomer_affinity 0.4 \
+    --vae-config configs/vae.yaml \
+    --target Mw=200000 \
+    --target comonomer_affinity=0.4 \
     --n-candidates 10
 ```
 
 Output: `results/inverse_design/candidates.json` with atom compositions and predicted properties.
+
+**Element restriction.** Out-of-distribution latent vectors can decode into elements the
+training data never contained. To prevent this, `train_vae.py` records the training element
+set to `results/vae/allowed_elements.json`, and `inverse_design.py` restricts decoded
+compositions to those elements by default. Override or disable it:
+
+```bash
+# restrict to an explicit set (symbols or atomic numbers)
+python scripts/inverse_design.py --vae-config configs/vae.yaml --target Mw=200000 \
+    --allowed-elements C H O Ti
+# disable restriction entirely (decoder may emit any element)
+python scripts/inverse_design.py --vae-config configs/vae.yaml --target Mw=200000 \
+    --allow-all-elements
+```
+
+Resolution order: `--allow-all-elements` > `--allowed-elements` > `allowed_elements.json` >
+unrestricted. VAEs trained before this feature have no `allowed_elements.json`; pass
+`--allowed-elements` explicitly or retrain.
+
+### Build starting structures from candidates
+
+`candidates.json` holds only an elemental *composition* per candidate — no bonds, no
+geometry — and a composition does not define a unique molecule. `scripts/build_structures.py`
+does the reliable part: it converts each candidate into a Hill-notation formula and a rough
+`.xyz` (atoms on a loose grid), plus a `summary.csv`.
+
+```bash
+python scripts/build_structures.py \
+    --candidates results/inverse_design/candidates.json \
+    --output-dir results/inverse_design/structures \
+    --spacing 2.0
+```
+
+The `.xyz` files are **placeholder scaffolds, not physical geometries**: open each in
+Avogadro/GaussView, set the correct connectivity, and run a DFT geometry optimisation before
+use. (This VAE does not produce trustworthy connectivity — its edge head is untrained — so
+geometry generation is intentionally left to the chemist + DFT.)
 
 ### Hyperparameter optimisation
 
@@ -175,6 +251,37 @@ HPO outputs:
 | `configs/<model>_best.yaml` | Fully-resolved config ready for `train.py` |
 | `results/<model>/hpo/optimization_history.png` | Trial-by-trial objective value |
 | `results/<model>/hpo/param_importance.png` | fANOVA hyperparameter importance |
+
+#### GNN + TabPFN end-to-end HPO
+
+`scripts/hpo_gnn_tabpfn.py` tunes the meta-learning pipeline
+(`scripts/train_gnn_tabpfn.py`) instead of a standard MSE head. On top of the
+GNN architecture + `lr`/`weight_decay` search space (reused from `hpo.py`), it
+also searches the TabPFN knobs `meta_query_frac`, `n_spsa`, and `spsa_eps`. Each
+trial runs one full holdout training and is scored by its **best validation
+loss** (read from that trial's `loss_curves.json`) — the test split is never
+used for tuning. There is no fold-level pruning (the trainer is holdout, not CV);
+control cost with `--hpo-epochs` and `--n-trials`.
+
+```bash
+# Optimise SchNet+TabPFN for Mw (30 trials, 60 epochs/trial)
+python scripts/hpo_gnn_tabpfn.py --model schnet --target Mw --n-trials 30
+
+# Multi-target, resumable across interruptions
+python scripts/hpo_gnn_tabpfn.py --model schnet --target Mw Mn \
+    --hpo-epochs 60 --n-trials 40 \
+    --storage sqlite:///results/schnet_tabpfn_e2e/hpo/study.db
+
+# Then train the final model at the full epoch budget with the printed TabPFN
+# flags; point model.config in configs/gnn_tabpfn.yaml at configs/<model>_tabpfn_best.yaml
+python scripts/train_gnn_tabpfn.py --model schnet --target Mw \
+    --config configs/gnn_tabpfn.yaml \
+    --meta-query-frac 0.3 --n-spsa 8 --spsa-eps 0.01
+```
+
+Outputs mirror `hpo.py` under `results/<model>_tabpfn_e2e/hpo/` plus a
+`configs/<model>_tabpfn_best.yaml` holding the best architecture (the TabPFN
+knobs stay in `best_params.json` and are passed as CLI flags at train time).
 
 ### HPC cluster (SLURM)
 

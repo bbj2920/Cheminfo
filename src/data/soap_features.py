@@ -20,6 +20,18 @@ def _all_species(xyz_paths: list[str]) -> list[str]:
     return sorted(symbols)
 
 
+# d-block (Sc–Zn, Y–Cd, Hf–Hg) + lanthanides: the catalytic centres in
+# organometallic complexes. Used by the metal-centered descriptor options.
+METAL_Z = frozenset(
+    list(range(21, 31)) + list(range(39, 49)) + list(range(57, 81))
+)
+
+
+def metal_indices(atoms) -> list[int]:
+    """Indices of metal atoms (d-block + lanthanides) in an ASE Atoms object."""
+    return [i for i, z in enumerate(atoms.get_atomic_numbers()) if z in METAL_Z]
+
+
 def compute_soap_batch(
     xyz_paths: list[str],
     rcut: float = 6.0,
@@ -29,6 +41,7 @@ def compute_soap_batch(
     average: str = "inner",
     species: list[str] | None = None,
     n_jobs: int = 1,
+    center: str = "all",
 ) -> np.ndarray:
     """Compute SOAP descriptors for a list of xyz files.
 
@@ -39,9 +52,13 @@ def compute_soap_batch(
     nmax      : number of radial basis functions
     lmax      : max angular momentum number
     sigma     : Gaussian broadening width
-    average   : 'inner' → one descriptor per structure (averaged over atoms)
+    average   : 'inner' → one descriptor per structure (averaged over centers)
     species   : element list; auto-detected if None
     n_jobs    : parallel workers for DScribe
+    center    : 'all'   → average over every atom (whole-complex fingerprint)
+                'metal' → average only over metal atoms (d-block + lanthanides).
+                Recommended for organometallic catalysts: whole-complex
+                averaging dilutes the catalytically relevant metal environment.
 
     Returns
     -------
@@ -69,8 +86,24 @@ def compute_soap_batch(
     )
 
     structures = [read(p) for p in xyz_paths]
-    X = soap.create(structures, n_jobs=n_jobs)
-    return X.astype(np.float32)
+
+    if center == "metal":
+        # average='inner' averages over the centers passed here, so this yields
+        # one metal-environment descriptor per structure.
+        centers = []
+        for p, atoms in zip(xyz_paths, structures):
+            idx = metal_indices(atoms)
+            if not idx:
+                print(f"  SOAP(center=metal): no metal atom in {p}; "
+                      "falling back to all-atom average for this structure")
+                idx = list(range(len(atoms)))
+            centers.append(idx)
+        X = soap.create(structures, centers=centers, n_jobs=n_jobs)
+    elif center == "all":
+        X = soap.create(structures, n_jobs=n_jobs)
+    else:
+        raise ValueError(f"center must be 'all' or 'metal'; got {center!r}")
+    return np.asarray(X).astype(np.float32)
 
 
 def compute_soap_single(

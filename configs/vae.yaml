@@ -8,6 +8,10 @@ model:
   lambda_prop: 1.0        # property prediction loss weight
 
 data:
+  targets:                # property columns from properties.csv to model
+    - Mw
+    - Mn
+    - comonomer_affinity
   cutoff: 6.0
   n_gaussians: 64
 

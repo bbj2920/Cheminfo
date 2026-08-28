@@ -31,10 +31,20 @@ scipy>=1.11.0
 scikit-learn>=1.3.0
 xgboost>=2.0.0
 shap>=0.44.0
+tabpfn>=2.0.0,<6.0.0   # GNN+TabPFN stacking (scripts/gnn_tabpfn.py); v6+ requires paid account
 
-# --- Bayesian Optimisation (inverse design) ---
+# --- Bayesian Optimisation (VAE inverse design) ---
 gpytorch>=1.11
 botorch>=0.10.0
+
+# --- Organometallic enumeration design (scripts/screen_library.py) — OPTIONAL ---
+# Only needed for the molSimplify-based pipeline (Phase 1 structure building).
+# Install via conda — openbabel is not reliably pip-installable, and molSimplify
+# is distributed on conda-forge:
+#   conda install -c conda-forge molsimplify openbabel pymatgen
+# molsimplify
+# openbabel
+# pymatgen
 
 # --- Hyperparameter search ---
 optuna>=3.4.0

@@ -12,11 +12,26 @@ double-counting and preserving directionality in coordination chemistry.
 from __future__ import annotations
 import torch
 import torch.nn as nn
+def _global_add_pool(x: torch.Tensor, batch: torch.Tensor) -> torch.Tensor:
+    size = int(batch.max().item() + 1)
+    out = x.new_zeros(size, x.size(-1))
+    return out.scatter_add_(0, batch.unsqueeze(-1).expand_as(x), x)
+
+
 def _global_mean_pool(x: torch.Tensor, batch: torch.Tensor) -> torch.Tensor:
     size = int(batch.max().item() + 1)
     count = x.new_zeros(size).scatter_add_(0, batch, torch.ones(batch.size(0), dtype=x.dtype, device=x.device))
     out = x.new_zeros(size, x.size(-1)).scatter_add_(0, batch.unsqueeze(-1).expand_as(x), x)
     return out / count.clamp(min=1).unsqueeze(-1)
+
+
+def _get_pool(name: str):
+    if name == "add":
+        return _global_add_pool
+    if name == "mean":
+        return _global_mean_pool
+    raise ValueError(f"Unknown pool: {name!r}. Choose 'add' or 'mean'.")
+
 
 from src.data.featurize import ATOM_FEAT_DIM
 
@@ -38,6 +53,8 @@ class DMPNNRegressor(nn.Module):
     hidden       : hidden dimension
     n_steps      : number of message-passing steps
     dropout      : dropout rate
+    pool         : graph readout — "mean" (default, size-independent) or "add"
+                   (extensive properties like Mw/Mn)
     """
 
     def __init__(
@@ -48,57 +65,57 @@ class DMPNNRegressor(nn.Module):
         hidden: int = 256,
         n_steps: int = 3,
         dropout: float = 0.1,
+        pool: str = "mean",
+        n_global_feat: int = 0,
     ):
         super().__init__()
         self.n_steps = n_steps
+        self.n_global_feat = n_global_feat
+        self.pool_fn = _get_pool(pool)
         atom_in = atom_embed + ATOM_FEAT_DIM
 
         self.atom_embedding = nn.Embedding(119, atom_embed)
-
-        # Initial edge hidden state: atom features of source + edge features
-        self.W_i = nn.Linear(atom_in + edge_feat_dim, hidden, bias=False)
-
-        # Message update GRU-style (keeps hidden dim fixed)
-        self.W_h = nn.Linear(hidden, hidden, bias=False)
-        self.act = nn.SiLU()
+        self.W_i  = nn.Linear(atom_in + edge_feat_dim, hidden, bias=False)
+        self.W_h  = nn.Linear(hidden, hidden, bias=False)
+        self.act  = nn.SiLU()
         self.drop = nn.Dropout(dropout)
+        self.W_o  = nn.Linear(atom_in + hidden, hidden)
 
-        # Atom-level update after aggregation
-        self.W_o = nn.Linear(atom_in + hidden, hidden)
+        if n_global_feat > 0:
+            self.head = nn.Sequential(
+                nn.Linear(hidden + n_global_feat, hidden // 2),
+                nn.SiLU(),
+                nn.Dropout(dropout),
+                nn.Linear(hidden // 2, n_targets),
+            )
+        else:
+            self.head = nn.Sequential(
+                nn.SiLU(),
+                nn.Dropout(dropout),
+                nn.Linear(hidden, hidden // 2),
+                nn.SiLU(),
+                nn.Linear(hidden // 2, n_targets),
+            )
 
-        # Readout
-        self.head = nn.Sequential(
-            nn.SiLU(),
-            nn.Dropout(dropout),
-            nn.Linear(hidden, hidden // 2),
-            nn.SiLU(),
-            nn.Linear(hidden // 2, n_targets),
-        )
+    def encode(self, data) -> torch.Tensor:
+        """Return graph-level embedding [B, hidden] before the output head."""
+        emb = self.atom_embedding(data.z)
+        a   = torch.cat([emb, data.x], dim=-1)
+        src, dst = data.edge_index
+        rev = data.rev_idx
+        h = self.act(self.W_i(torch.cat([a[src], data.edge_attr], dim=-1)))
+        for _ in range(self.n_steps):
+            agg = _scatter_sum(h, dst, data.num_nodes)
+            m   = agg[src] - h[rev]
+            h   = self.drop(self.act(
+                self.W_i(torch.cat([a[src], data.edge_attr], dim=-1)) + self.W_h(m)
+            ))
+        node_msg  = _scatter_sum(h, dst, data.num_nodes)
+        atom_repr = self.act(self.W_o(torch.cat([a, node_msg], dim=-1)))
+        return self.pool_fn(atom_repr, data.batch)
 
     def forward(self, data) -> torch.Tensor:
-        """Return [batch_size, n_targets]."""
-        emb = self.atom_embedding(data.z)       # [N, atom_embed]
-        a = torch.cat([emb, data.x], dim=-1)    # [N, atom_in]
-
-        src, dst = data.edge_index              # each shape [E]
-        rev = data.rev_idx                      # [E] reverse edge indices
-
-        # Initialise edge hidden states from source atom + edge features
-        h = self.act(self.W_i(torch.cat([a[src], data.edge_attr], dim=-1)))  # [E, hidden]
-
-        for _ in range(self.n_steps):
-            # Aggregate incoming messages for each node (sum over neighbours)
-            agg = _scatter_sum(h, dst, data.num_nodes)  # [N, hidden]
-            # For each directed edge (i→j): subtract the message from reverse edge (j→i)
-            m = agg[src] - h[rev]               # [E, hidden]
-            # Update edge hidden state
-            h = self.drop(self.act(self.W_i(torch.cat([a[src], data.edge_attr], dim=-1))
-                                   + self.W_h(m)))
-
-        # Aggregate to atom level
-        node_msg = _scatter_sum(h, dst, data.num_nodes)  # [N, hidden]
-        atom_repr = self.act(self.W_o(torch.cat([a, node_msg], dim=-1)))          # [N, hidden]
-
-        # Global readout
-        g = _global_mean_pool(atom_repr, data.batch)  # [B, hidden]
+        g = self.encode(data)                                   # [B, hidden]
+        if self.n_global_feat > 0:
+            g = torch.cat([g, data.global_feat], dim=-1)       # [B, hidden + k]
         return self.head(g)

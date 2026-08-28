@@ -1,0 +1,71 @@
+# ─────────────────────────────────────────────────────────────────────────────
+# Organometallic design space for enumeration-based inverse design.
+#
+# scripts/screen_library.py enumerates the Cartesian product of all *list-valued*
+# fields within each scaffold, builds each candidate as a 3D structure with
+# molSimplify, scores it with a trained forward model, and ranks the results.
+#
+# Convention:
+#   * a LIST value  ([...])  is a variable axis  → the screener enumerates it
+#   * a SCALAR value         is fixed for the scaffold
+#
+# A ligand slot may be:
+#   * a dictionary name        cl                       (donor atom predefined)
+#   * a dictionary name        {name: cl}               (explicit form)
+#   * a custom SMILES ligand   {smiles: "c1ccncc1", connect: [4], label: py}
+#         connect = 1-indexed donor atom(s) -> molSimplify -smicat
+#         (here atom 4 = the N of pyridine)
+#         label   = optional short token used in candidate IDs
+#   * a LIST of any of the above makes the slot a variable axis.
+# Dictionary names must exist in molSimplify's ligand dictionary (check with
+# `molsimplify -getligs`). Geometry codes are molSimplify's:
+#   thd = tetrahedral, sqp = square planar, oct = octahedral,
+#   tbp = trigonal bipyramidal, spy = square pyramidal, li = linear.
+# ─────────────────────────────────────────────────────────────────────────────
+
+defaults:
+  ff: uff            # molSimplify force-field cleanup: uff | mmff94 | gaff | none
+  spin: 1            # spin multiplicity (overridable per scaffold)
+
+scaffolds:
+
+  # ── Family 1: metallocene / half-sandwich (Group-4, η5-Cp) ──────────────────
+  - name: metallocene
+    geometry: thd
+    coord: 4
+    metal:   [Ti, Zr, Hf]      # vary the metal centre
+    oxstate: 4                 # fixed d0 Group-4(IV)
+    spin:    1
+    ligands:                   # ordered ligand slots (each: scalar=fixed, list=vary)
+      - [cyclopentadienyl]     # ring 1  (molSimplify dictionary name for Cp)
+      - [cyclopentadienyl]     # ring 2
+      - chloride               # X ligand 1 (fixed)
+      - chloride               # X ligand 2 (fixed)
+
+  # ── Family 2: octahedral coordination complex (first-row TM) ────────────────
+  - name: octahedral
+    geometry: oct
+    coord: 6
+    metal:   [Fe, Co, Mn]
+    oxstate: [2, 3]
+    spin:    [1, 5]            # low-spin / high-spin candidates
+    ligands:
+      - [water, ammonia, pyridine]  # variable monodentate donor
+      - water
+      - water
+      - water
+      - chloride
+      - chloride
+
+  # ── Family 3: square-planar (late TM: Pd / Ni / Pt) ─────────────────────────
+  - name: square_planar
+    geometry: sqp
+    coord: 4
+    metal:   [Pd, Ni, Pt]
+    oxstate: 2
+    spin:    1
+    ligands:
+      - [pph3, pyridine]       # variable L-type donor
+      - pph3
+      - chloride
+      - chloride

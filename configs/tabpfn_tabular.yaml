@@ -1,0 +1,46 @@
+# TabPFN on a plain properties table — NO structures, NO xyz files, no SOAP.
+# The descriptor matrix IS the set of CSV columns listed under data.features.
+# Use this when your inputs are already tabulated (reaction conditions, DFT or
+# steric descriptors, ligand identities) and you have no geometries.
+#
+#     python scripts/run.py configs/tabpfn_tabular.yaml
+#
+# Contrast with configs/tabpfn.yaml, which needs data/xyz/*.xyz and builds a
+# SOAP (or frozen-MACE) structural descriptor.
+
+model:
+  name: tabpfn
+  device: cpu            # cpu | cuda (TabPFN is much faster on GPU)
+  pca_components: null   # null = feed the columns straight to TabPFN.
+                         # A tabulated table is already narrow, so PCA would
+                         # only destroy the 1:1 column↔feature interpretation.
+                         # Set an int only if you have > ~100 columns.
+
+data:
+  descriptor: tabular    # soap | pretrained | tabular ← no xyz_dir needed
+  properties_csv: data/test50/properties.csv
+  targets:
+    - Mw
+    - xH
+  features:              # ← THE MODEL INPUTS. Every predictor column, listed.
+    - temperature_K      # Numeric columns are used as-is (NaN → column mean).
+    - pressure_bar       # Non-numeric columns (ligand type, substituent, …)
+                         # are one-hot encoded automatically.
+                         # Anything NOT listed here is ignored by the model.
+
+split:
+  mode: repeated_kfold   # loocv | kfold | repeated_kfold | scaffold
+  k: 5
+  n_repeats: 5           # 5×5-fold removes split luck
+  seed: 42
+
+scaling:
+  targets: log-standard  # standard | minmax | log | log-standard | none
+                         # log-standard recommended for Mw/Mn (log-distributed)
+
+uncertainty:
+  method: native         # TabPFN quantile-based std
+  confidence: 0.95
+
+output:
+  dir: results/tabpfn_tabular

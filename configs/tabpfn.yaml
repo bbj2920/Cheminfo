@@ -1,0 +1,49 @@
+# TabPFN directly on the descriptor table — in-context tabular transformer,
+# built exactly for small datasets (N < 1000). No GNN encoder involved.
+#
+#     python scripts/run.py configs/tabpfn.yaml
+
+model:
+  name: tabpfn
+  device: cpu            # cpu | cuda (TabPFN is much faster on GPU)
+  pca_components: 32     # keep the table narrow: TabPFN works best < ~100 features
+
+data:
+  xyz_dir: data/test50/xyz
+  properties_csv: data/test50/properties.csv
+  targets:
+    - Mw
+    - xH
+  descriptor: soap       # soap | pretrained (frozen MACE encoder, needs mace-torch)
+  features:
+    - temperature_K
+    - pressure_bar
+
+split:
+  mode: repeated_kfold   # loocv | kfold | repeated_kfold | scaffold
+  k: 5
+  n_repeats: 5
+  seed: 42
+
+scaling:
+  targets: log-standard  # log-standard recommended for Mw/Mn
+
+soap:
+  rcut: 6.0
+  nmax: 8
+  lmax: 6
+  sigma: 0.5
+  center: metal          # metal-centered SOAP (see configs/gpr.yaml)
+  n_jobs: -1
+
+pretrained:
+  model: mace_off
+  pool: mean+metal
+  device: cpu
+
+uncertainty:
+  method: native         # TabPFN quantile-based std
+  confidence: 0.95
+
+output:
+  dir: results/tabpfn

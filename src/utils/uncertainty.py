@@ -51,11 +51,19 @@ def ensemble_predict_with_scalers(
     scalers: list,
     loader,
     device: str,
+    loaders: list | None = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Predict with each fold model, inverse-transform with its scaler, then aggregate.
 
     Each fold model was trained in a different normalised space; we convert all
     predictions back to the original scale before computing ensemble statistics.
+
+    `loaders` supplies one loader per model — either a sequence or a callable
+    `i -> loader` built lazily per model — for when the models also differ on the
+    INPUT side: global features are z-scored with per-fold statistics, so fold i's
+    model must see fold i's scaling. The callable form keeps only one materialised
+    loader alive at a time. Falls back to the shared `loader` when omitted
+    (correct whenever the dataset has no global features).
 
     Returns
     -------
@@ -65,12 +73,20 @@ def ensemble_predict_with_scalers(
     import torch
 
     assert len(models) == len(scalers), "models and scalers must be paired"
+    if loaders is not None and not callable(loaders):
+        assert len(loaders) == len(models), "loaders and models must be paired"
     fold_preds = []
-    for model, scaler in zip(models, scalers):
+    for i, (model, scaler) in enumerate(zip(models, scalers)):
         model.eval()
+        if loaders is None:
+            model_loader = loader
+        elif callable(loaders):
+            model_loader = loaders(i)
+        else:
+            model_loader = loaders[i]
         preds = []
         with torch.no_grad():
-            for batch in loader:
+            for batch in model_loader:
                 batch = batch.to(device)
                 preds.append(model(batch).cpu().numpy())
         pred_scaled = np.concatenate(preds, axis=0)

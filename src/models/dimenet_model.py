@@ -29,6 +29,22 @@ def _global_add_pool(x: torch.Tensor, batch: torch.Tensor) -> torch.Tensor:
     return out.scatter_add_(0, batch.unsqueeze(-1).expand_as(x), x)
 
 
+def _global_mean_pool(x: torch.Tensor, batch: torch.Tensor) -> torch.Tensor:
+    """Mean node features per graph (intensive readout)."""
+    size = int(batch.max().item() + 1)
+    out = x.new_zeros(size, x.size(-1)).scatter_add_(0, batch.unsqueeze(-1).expand_as(x), x)
+    count = x.new_zeros(size).scatter_add_(0, batch, torch.ones_like(batch, dtype=x.dtype))
+    return out / count.clamp(min=1).unsqueeze(-1)
+
+
+def _get_pool(pool: str):
+    if pool == "mean":
+        return _global_mean_pool
+    if pool == "add":
+        return _global_add_pool
+    raise ValueError(f"pool must be 'add' or 'mean'; got {pool!r}")
+
+
 # ---------------------------------------------------------------------------
 # Basis functions
 # ---------------------------------------------------------------------------
@@ -103,14 +119,15 @@ class _SphericalBasis(nn.Module):
 # ---------------------------------------------------------------------------
 
 class _ResidualLayer(nn.Module):
-    def __init__(self, hidden: int):
+    def __init__(self, hidden: int, dropout: float = 0.0):
         super().__init__()
         self.lin1 = nn.Linear(hidden, hidden)
         self.lin2 = nn.Linear(hidden, hidden)
         self.act = nn.SiLU()
+        self.drop = nn.Dropout(dropout)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        return x + self.lin2(self.act(self.lin1(self.act(x))))
+        return x + self.drop(self.lin2(self.act(self.lin1(self.act(x)))))
 
 
 class _EmbeddingBlock(nn.Module):
@@ -152,6 +169,7 @@ class _InteractionBlock(nn.Module):
         n_spherical: int,
         n_res_before: int = 1,
         n_res_after: int = 2,
+        dropout: float = 0.0,
     ):
         super().__init__()
         sbf_dim = n_radial * n_spherical
@@ -166,8 +184,8 @@ class _InteractionBlock(nn.Module):
         self.lin_ji = nn.Linear(int_emb, hidden)
         self.lin_up = nn.Linear(hidden, hidden)
 
-        self.res_before = nn.ModuleList([_ResidualLayer(hidden) for _ in range(n_res_before)])
-        self.res_after  = nn.ModuleList([_ResidualLayer(hidden) for _ in range(n_res_after)])
+        self.res_before = nn.ModuleList([_ResidualLayer(hidden, dropout) for _ in range(n_res_before)])
+        self.res_after  = nn.ModuleList([_ResidualLayer(hidden, dropout) for _ in range(n_res_after)])
         self.act = nn.SiLU()
 
     def forward(
@@ -201,34 +219,33 @@ class _InteractionBlock(nn.Module):
 class _OutputBlock(nn.Module):
     """Edge embeddings → per-atom contributions → global property (one output block per layer)."""
 
-    def __init__(self, hidden: int, out_emb: int, n_targets: int, n_radial: int, n_residual: int = 3):
+    def __init__(self, hidden: int, out_emb: int, n_targets: int, n_radial: int,
+                 n_residual: int = 3, dropout: float = 0.0, pool=_global_add_pool):
         super().__init__()
         self.lin_rbf = nn.Linear(n_radial, hidden, bias=False)
         self.lin_up  = nn.Linear(hidden, out_emb, bias=False)
-        self.residuals = nn.ModuleList([_ResidualLayer(out_emb) for _ in range(n_residual)])
+        self.residuals = nn.ModuleList([_ResidualLayer(out_emb, dropout) for _ in range(n_residual)])
         self.lin_out = nn.Linear(out_emb, n_targets, bias=False)
         self.act = nn.SiLU()
+        self.pool = pool
 
-    def forward(
-        self,
-        e: torch.Tensor,      # [E, hidden]
-        rbf: torch.Tensor,    # [E, n_radial]
-        dst: torch.Tensor,    # [E]  destination node indices
-        n_atoms: int,
-        batch: torch.Tensor,  # [N]  graph membership
-    ) -> torch.Tensor:
-        # Gate edges by RBF and aggregate to destination nodes
-        e_gated = e * self.lin_rbf(rbf)                                 # [E, hidden]
-        node_h = e.new_zeros(n_atoms, e_gated.size(-1))
-        node_h.scatter_add_(0, dst.unsqueeze(-1).expand_as(e_gated), e_gated)  # [N, hidden]
-
-        # Output MLP per atom
-        x = self.lin_up(node_h)                                         # [N, out_emb]
+    def _node_emb(self, e, rbf, dst, n_atoms):
+        e_gated = e * self.lin_rbf(rbf)
+        node_h  = e.new_zeros(n_atoms, e_gated.size(-1))
+        node_h.scatter_add_(0, dst.unsqueeze(-1).expand_as(e_gated), e_gated)
+        x = self.lin_up(node_h)
         for res in self.residuals:
             x = res(x)
-        x = self.lin_out(self.act(x))                                   # [N, n_targets]
+        return x                                                        # [N, out_emb]
 
-        return _global_add_pool(x, batch)                               # [B, n_targets]
+    def forward(self, e, rbf, dst, n_atoms, batch) -> torch.Tensor:
+        x = self.act(self._node_emb(e, rbf, dst, n_atoms))             # [N, out_emb]
+        return self.pool(self.lin_out(x), batch)                        # [B, n_targets]
+
+    def forward_emb(self, e, rbf, dst, n_atoms, batch) -> torch.Tensor:
+        """Return pooled graph embedding [B, out_emb] before lin_out."""
+        x = self.act(self._node_emb(e, rbf, dst, n_atoms))             # [N, out_emb]
+        return self.pool(x, batch)                                      # [B, out_emb]
 
 
 # ---------------------------------------------------------------------------
@@ -259,6 +276,12 @@ class DimeNetPPRegressor(nn.Module):
     cutoff           : must match the cutoff used when building the graph
     envelope_exponent: exponent of the smooth cutoff envelope
     max_num_neighbors: ignored (graph pre-built); kept for config compatibility
+    dropout          : dropout prob applied inside residual layers (interaction +
+                       output blocks); 0.0 disables. Active at inference under
+                       MC-dropout uncertainty.
+    pool             : graph readout — 'add' (extensive, default; matches the
+                       original DimeNet++ energy decomposition) or 'mean'
+                       (intensive, size-independent properties).
     """
 
     def __init__(
@@ -275,8 +298,13 @@ class DimeNetPPRegressor(nn.Module):
         cutoff: float = 5.0,
         envelope_exponent: int = 5,
         max_num_neighbors: int = 32,   # unused, kept for API compat
+        dropout: float = 0.0,
+        pool: str = "add",
+        n_global_feat: int = 0,
     ):
         super().__init__()
+        self.n_global_feat = n_global_feat
+        pool_fn = _get_pool(pool)
         self.rbf = _BesselBasis(cutoff, num_radial, envelope_exponent)
         self.sbf = _SphericalBasis(cutoff, num_radial, num_spherical, envelope_exponent)
         self.emb = _EmbeddingBlock(hidden_channels, num_radial)
@@ -288,35 +316,57 @@ class DimeNetPPRegressor(nn.Module):
                 basis_emb=basis_emb_size,
                 n_radial=num_radial,
                 n_spherical=num_spherical,
+                dropout=dropout,
             )
             for _ in range(num_blocks)
         ])
-        # num_blocks + 1 output blocks: one before interactions, one after each
         self.output_blocks = nn.ModuleList([
-            _OutputBlock(hidden_channels, out_emb_channels, n_targets, num_radial)
+            _OutputBlock(hidden_channels, out_emb_channels, n_targets, num_radial,
+                         dropout=dropout, pool=pool_fn)
             for _ in range(num_blocks + 1)
         ])
+        if n_global_feat > 0:
+            self.final_out = nn.Linear(out_emb_channels + n_global_feat, n_targets, bias=False)
+
+    def _run_backbone(self, data):
+        """Shared forward pass up to the output blocks. Returns (e, rbf, dst)."""
+        src    = data.edge_index[0]
+        dst    = data.edge_index[1]
+        dist   = data.edge_len
+        idx_kj = data.idx_kj
+        idx_ji = data.idx_ji
+        cos_angle = -(data.edge_vec[idx_kj] * data.edge_vec[idx_ji]).sum(-1).clamp(-1.0, 1.0)
+        rbf = self.rbf(dist)
+        sbf = self.sbf(dist[idx_kj], cos_angle)
+        e   = self.emb(data.z, rbf, src, dst)
+        interactions = list(zip(self.interactions, self.output_blocks[1:]))
+        return e, rbf, sbf, dst, idx_kj, idx_ji, interactions
+
+    def encode(self, data) -> torch.Tensor:
+        """Return graph-level embedding [B, out_emb_channels] before the output head.
+
+        Sums the out_emb-dimensional vectors from every output block, identical
+        to the intermediate representation used by forward() when n_global_feat > 0.
+        """
+        e, rbf, sbf, dst, idx_kj, idx_ji, interactions = self._run_backbone(data)
+        emb = self.output_blocks[0].forward_emb(e, rbf, dst, data.num_nodes, data.batch)
+        for interact, out_block in interactions:
+            e   = interact(e, rbf, sbf, idx_kj, idx_ji)
+            emb = emb + out_block.forward_emb(e, rbf, dst, data.num_nodes, data.batch)
+        return emb                                                       # [B, out_emb_channels]
 
     def forward(self, data) -> torch.Tensor:
-        z   = data.z
-        src = data.edge_index[0]
-        dst = data.edge_index[1]
-        dist    = data.edge_len     # [E]
-        idx_kj  = data.idx_kj      # [T]
-        idx_ji  = data.idx_ji      # [T]
+        e, rbf, sbf, dst, idx_kj, idx_ji, interactions = self._run_backbone(data)
 
-        # cos θ at middle atom: angle between vectors i←k and i→j
-        # edge_vec is unit src→dst, so vector from i to k = -edge_vec[idx_kj]
-        cos_angle = -(data.edge_vec[idx_kj] * data.edge_vec[idx_ji]).sum(-1).clamp(-1.0, 1.0)
-
-        rbf = self.rbf(dist)                        # [E, n_radial]
-        sbf = self.sbf(dist[idx_kj], cos_angle)     # [T, n_radial*n_spherical]
-
-        e   = self.emb(z, rbf, src, dst)            # [E, hidden]
-        out = self.output_blocks[0](e, rbf, dst, data.num_nodes, data.batch)
-
-        for interact, out_block in zip(self.interactions, self.output_blocks[1:]):
-            e   = interact(e, rbf, sbf, idx_kj, idx_ji)
-            out = out + out_block(e, rbf, dst, data.num_nodes, data.batch)
-
-        return out                                   # [B, n_targets]
+        if self.n_global_feat > 0:
+            emb = self.output_blocks[0].forward_emb(e, rbf, dst, data.num_nodes, data.batch)
+            for interact, out_block in interactions:
+                e   = interact(e, rbf, sbf, idx_kj, idx_ji)
+                emb = emb + out_block.forward_emb(e, rbf, dst, data.num_nodes, data.batch)
+            return self.final_out(torch.cat([emb, data.global_feat], dim=-1))
+        else:
+            out = self.output_blocks[0](e, rbf, dst, data.num_nodes, data.batch)
+            for interact, out_block in interactions:
+                e   = interact(e, rbf, sbf, idx_kj, idx_ji)
+                out = out + out_block(e, rbf, dst, data.num_nodes, data.batch)
+            return out

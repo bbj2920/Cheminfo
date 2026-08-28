@@ -1,0 +1,55 @@
+# Gaussian Process Regression on descriptors — the recommended default for
+# small datasets (N ≤ 200). Gives calibrated uncertainty natively.
+#
+#     python scripts/run.py configs/gpr.yaml
+
+model:
+  name: gpr
+  nu: 2.5                # Matern kernel smoothness (0.5 | 1.5 | 2.5)
+  noise_level: 1.0e-2    # initial WhiteKernel noise (optimised during fit)
+  n_restarts: 3          # kernel hyperparameter optimiser restarts
+  pca_components: 32     # reduce descriptors to 32 PCA comps (fit per fold).
+                         # Strongly recommended: SOAP is thousands of dims.
+
+data:
+  xyz_dir: data/test50/xyz
+  properties_csv: data/test50/properties.csv
+  targets:
+    - Mw
+    - xH
+  descriptor: soap       # soap | pretrained (frozen MACE encoder, needs mace-torch)
+  features:              # CSV columns appended to the descriptor matrix:
+    - temperature_K      # reaction conditions, DFT/steric descriptors, …
+    - pressure_bar
+
+split:
+  mode: repeated_kfold   # loocv | kfold | repeated_kfold | scaffold
+  k: 5
+  n_repeats: 5           # repeated_kfold only: 5×5-fold removes split luck
+  seed: 42
+
+scaling:
+  targets: log-standard  # standard | minmax | log | log-standard | none
+                         # log-standard recommended for Mw/Mn (log-distributed)
+
+soap:
+  rcut: 6.0
+  nmax: 8
+  lmax: 6
+  sigma: 0.5
+  center: metal          # all | metal — metal-centered SOAP keeps the
+                         # catalytic centre from being averaged away
+  n_jobs: -1
+
+# Only used when data.descriptor: pretrained
+pretrained:
+  model: mace_off        # mace_off | mace_mp | path/to/checkpoint.model
+  pool: mean+metal       # mean | metal | mean+metal
+  device: cpu
+
+uncertainty:
+  method: native         # GPR posterior std (anything except 'none' enables it)
+  confidence: 0.95
+
+output:
+  dir: results/gpr

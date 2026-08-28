@@ -67,7 +67,8 @@ def main():
     parser.add_argument("--config", default="configs/vae.yaml")
     parser.add_argument("--xyz-dir", default="data/xyz")
     parser.add_argument("--properties", default="data/properties.csv")
-    parser.add_argument("--targets", nargs="+", default=["Mw", "Mn", "comonomer_affinity"])
+    parser.add_argument("--targets", nargs="+", default=None,
+                        help="Target columns; overrides data.targets in the config")
     parser.add_argument("--scaffold-col", default=None,
                         help="CSV column for scaffold labels")
     parser.add_argument("--scaffold", default=None,
@@ -86,10 +87,13 @@ def main():
     train_cfg = cfg.get("training", {})
     model_cfg = cfg.get("model", {})
 
+    # CLI --targets overrides config data.targets; fall back to legacy default
+    targets = args.targets or data_cfg.get("targets") or ["Mw", "Mn", "comonomer_affinity"]
+
     dataset = CatalystDataset(
         xyz_dir=args.xyz_dir,
         csv_path=args.properties,
-        targets=args.targets,
+        targets=targets,
         cutoff=data_cfg.get("cutoff", 6.0),
         n_gaussians=data_cfg.get("n_gaussians", 64),
         scaffold_col=args.scaffold_col,
@@ -115,7 +119,7 @@ def main():
     val_loader = DataLoader(val_data, batch_size=bs, shuffle=False)
 
     model = GraphVAE(
-        n_targets=len(args.targets),
+        n_targets=len(targets),
         latent_dim=model_cfg.get("latent_dim", 32),
         hidden=model_cfg.get("hidden", 128),
         atom_embed=model_cfg.get("atom_embed", 64),
@@ -133,6 +137,16 @@ def main():
 
     out = Path(args.output_dir)
     out.mkdir(parents=True, exist_ok=True)
+
+    # Record the element set present in training so inverse design can restrict
+    # decoded compositions to known elements (avoids hallucinated atom types).
+    elem_set = set()
+    for d in dataset_filtered:
+        elem_set.update(int(z) for z in d.z.tolist())
+    allowed_elements = sorted(elem_set)
+    with open(out / "allowed_elements.json", "w") as f:
+        json.dump(allowed_elements, f)
+    print(f"Training elements (Z): {allowed_elements}")
 
     best_val = float("inf")
     best_state = copy.deepcopy(model.state_dict())
@@ -173,7 +187,7 @@ def main():
     # UMAP visualisation of latent space
     import pandas as pd
     df = pd.read_csv(args.properties)
-    props = {t: df.set_index("catalyst_id").reindex(ids)[t].values for t in args.targets}
+    props = {t: df.set_index("catalyst_id").reindex(ids)[t].values for t in targets}
     latent_umap(latent.numpy(), props, ids, save_dir=str(out / "umap"))
 
     print("VAE training complete.")

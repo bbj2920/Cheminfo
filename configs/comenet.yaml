@@ -1,0 +1,66 @@
+model:
+  name: comenet
+  hidden_channels: 128    # edge embedding width
+  num_blocks: 4           # interaction blocks
+  int_emb_size: 64        # intermediate aggregation size
+  basis_emb_size: 8       # low-rank basis projection size
+  out_emb_channels: 256   # per-atom output embedding width
+  num_spherical: 7        # Legendre polynomial orders (angle basis)
+  num_radial: 6           # Bessel radial basis functions
+  num_torsional: 4        # Fourier terms for twist angle (uses n/2 cos + n/2 sin)
+  envelope_exponent: 5    # polynomial envelope smoothness
+  dropout: 0.1            # dropout in residual layers; regularizer + enables MC-dropout
+  pool: add               # graph readout: add (extensive, e.g. Mw/Mn) | mean (intensive)
+
+data:
+  xyz_dir: C:/Users/bbj29/Desktop/Byeongjin/projects/Cheminfo/data/xyz
+  properties_csv: C:/Users/bbj29/Desktop/Byeongjin/projects/Cheminfo/data/properties.csv
+  targets:
+    - Mw
+    - Mn
+    # - comonomer_affinity
+  cutoff: 5.0
+  n_gaussians: 64
+  scaffold_col: null
+  features: []           # extra CSV columns z-scored and concatenated into the GNN head (global features); [] = none
+
+split:
+  strategy: cv     # cv (cross-validation) | holdout (train/val/test, recommended for N > 500)
+
+  # -- CV options (used when strategy: cv) --
+  mode: kfold      # loocv | kfold | scaffold
+  k: 5             # number of folds (kfold / scaffold only; ignored for loocv)
+  seed: 42         # random seed for fold assignment
+
+  # -- Holdout options (used when strategy: holdout) --
+  # val_frac: 0.1  # fraction for validation (early stopping only, not scored)
+  # test_frac: 0.1 # fraction for final evaluation (R², RMSE reported here)
+
+scaling:
+  targets: standard      # standard | minmax | none
+                         # WARNING: log / log-standard are NOT usable with this config.
+                         # scripts/train.py and scripts/hpo.py scale targets with a
+                         # linear (y - mean) / scale tensor op that cannot express a
+                         # log transform, so src/training/trainer.py raises rather than
+                         # silently training on the wrong targets.
+                         # Need log targets (recommended for Mw/Mn)? Run this config
+                         # through scripts/run.py, which scales in numpy and supports
+                         # log / log-standard on the GNN path too.
+
+training:
+  device: auto           # auto | cpu | cuda
+  lr: 5.0e-4             # angular models converge more reliably at lower lr
+  batch_size: 8
+  epochs: 300            # 500 is rarely needed; reduce for faster iteration
+  patience: 40
+  weight_decay: 1.0e-4
+  overfit_check: false   # set true to run a train-on-all sanity check (doubles training time)
+
+uncertainty:
+  method: mc_dropout     # mc_dropout | ensemble | none
+  n_forward_passes: 30
+  confidence: 0.95
+
+output:
+  dir: results/comenet
+  save_checkpoints: true

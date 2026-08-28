@@ -225,14 +225,32 @@ class GraphVAE(nn.Module):
             mus.append(mu.cpu())
         return torch.cat(mus, dim=0), dataset.catalyst_ids
 
-    def decode_to_atoms(self, z: torch.Tensor, threshold: float = 0.5) -> list[list[int]]:
+    def decode_to_atoms(self, z: torch.Tensor, threshold: float = 0.5,
+                        allowed_z: list[int] | None = None) -> list[list[int]]:
         """Decode latent vectors to lists of atomic numbers.
 
         Returns a list of lists (one per sample in the batch).
         Atoms with predicted type 0 ("no atom") are excluded.
+
+        Parameters
+        ----------
+        allowed_z : optional iterable of allowed atomic numbers. When given, the
+            decoder may only emit these elements (the "no atom" class 0 is always
+            allowed); logits for every other atom type are masked to -inf before
+            the argmax. Use this to keep generated compositions within a known
+            element set (e.g. the elements present in the training data) rather
+            than letting out-of-distribution latent vectors hallucinate elements.
         """
         self.eval()
         node_logits, adj_logits = self.decode(z)
+        if allowed_z is not None:
+            mask = torch.full((node_logits.size(-1),), float("-inf"),
+                              device=node_logits.device, dtype=node_logits.dtype)
+            mask[0] = 0.0  # always allow the "no atom" class
+            for zi in allowed_z:
+                if 0 <= int(zi) < mask.size(0):
+                    mask[int(zi)] = 0.0
+            node_logits = node_logits + mask
         atom_types = node_logits.argmax(dim=-1)  # [B, max_nodes]
         result = []
         for b in range(z.size(0)):

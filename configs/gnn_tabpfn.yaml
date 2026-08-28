@@ -1,0 +1,33 @@
+# GNN + TabPFN end-to-end training configuration
+# Usage: python scripts/train_gnn_tabpfn.py --config configs/gnn_tabpfn.yaml
+#
+# Model architecture, data paths, training hyperparameters, and scaling are
+# read from the model's own YAML (configs/<name>.yaml).
+# Only specify the model name and TabPFN-specific settings here.
+
+model:
+  config: configs/schnet.yaml   # path to model YAML (model/data/training/scaling read from here)
+
+tabpfn:
+  # --- data split ---
+  # val_frac / test_frac are read from the model YAML's split: section.
+
+  # --- meta-learning ---
+  meta_query_frac: 0.30  # fraction of train used as query each epoch (rest = context)
+  n_spsa: 8              # SPSA directions K; each step costs 2K TabPFN predict() calls
+  spsa_eps: 0.01         # perturbation magnitude ε; tune if embeddings are very large/small
+
+  # --- TabPFN ensemble size ---
+  n_estimators_train: 1  # during SPSA training: 1 = fast, noisy; 4-8 = slower, smoother
+  n_estimators_eval: 8   # for val/test evaluation only (called once, not per epoch)
+
+  # --- extra tabular features (optional) ---
+  # List CSV column names to z-score and append to GNN embeddings before TabPFN.
+  # Z-score stats (mean/std) are fitted on the training split and saved to
+  # extra_feat_stats.json in the output directory for use during inference.
+  extra_features: [temperature_K, pressure_bar]
+
+  # --- misc ---
+  seed: 42
+  device: auto           # auto | cpu | cuda
+  output_dir: null       # null = auto: results/<model>_tabpfn_e2e/<targets>

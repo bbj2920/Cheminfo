@@ -307,28 +307,61 @@
     <li><a href="#dimenet">DimeNet++</a></li>
     <li><a href="#cgcnn">CGCNN</a></li>
     <li><a href="#mpnn">D-MPNN</a></li>
+    <li><a href="#spherenet">SphereNet</a></li>
+    <li><a href="#comenet">CoMENet</a></li>
+
+    <li class="section-header">Model Selection</li>
+    <li><a href="#sec-model-comparison">Choosing a model</a></li>
+    <li class="sub"><a href="#sec-metal-identity">Metal identity encoding</a></li>
+    <li class="sub"><a href="#sec-coordination-geometry">Coordination geometry</a></li>
 
     <li class="section-header">Baseline Models</li>
     <li><a href="#rf">Random Forest</a></li>
     <li><a href="#xgboost">XGBoost</a></li>
+    <li><a href="#gpr">GPR (small-data default)</a></li>
+    <li><a href="#tabpfn">TabPFN</a></li>
     <li><a href="#sec-soap">soap (SOAP descriptors)</a></li>
+    <li><a href="#sec-pretrained">pretrained (MACE embeddings)</a></li>
+    <li><a href="#sec-mace-features">generate_mace_features.py</a></li>
 
     <li class="section-header">Shared Sections</li>
     <li><a href="#sec-data">data</a></li>
+    <li><a href="#sec-features">data.features (global fusion)</a></li>
     <li><a href="#sec-split">split</a></li>
+    <li class="sub"><a href="#sec-r2-cv">How R² is computed from CV</a></li>
+    <li class="sub"><a href="#sec-gnn-tabpfn-e2e">GNN + TabPFN end-to-end</a></li>
     <li><a href="#sec-scaling">scaling</a></li>
     <li><a href="#sec-uncertainty">uncertainty</a></li>
     <li><a href="#sec-training">training</a></li>
     <li><a href="#sec-output">output</a></li>
 
+    <li class="section-header">Diagnostics</li>
+    <li><a href="#diagnose">diagnose.py</a></li>
+    <li class="sub"><a href="#diagnose-sections">Three diagnostic sections</a></li>
+    <li class="sub"><a href="#diagnose-verdict">Verdict decision tree</a></li>
+    <li class="sub"><a href="#diagnose-cli">CLI reference</a></li>
+
     <li class="section-header">Hyperparameter Optimisation</li>
     <li><a href="#hpo">hpo.py overview</a></li>
+    <li class="sub"><a href="#hpo-small-n">⚠ Do not tune a GNN on small data</a></li>
     <li class="sub"><a href="#hpo-search-spaces">Search spaces</a></li>
     <li class="sub"><a href="#hpo-cli">CLI reference</a></li>
+    <li class="sub"><a href="#hpo-gnn-tabpfn">GNN + TabPFN HPO</a></li>
 
     <li class="section-header">Generative Model</li>
     <li><a href="#vae">Graph VAE</a></li>
     <li><a href="#inverse-design">Inverse Design</a></li>
+    <li><a href="#build-structures">Building Structures</a></li>
+
+    <li class="section-header">Organometallic Design</li>
+    <li><a href="#screen-overview">Enumeration Screening</a></li>
+    <li class="sub"><a href="#screen-designspace">design_space.yaml</a></li>
+    <li class="sub"><a href="#screen-ligands">Ligand glossary</a></li>
+    <li class="sub"><a href="#screen-steps">Step-by-step</a></li>
+    <li class="sub"><a href="#screen-cli">CLI reference</a></li>
+
+    <li class="section-header">Inference</li>
+    <li><a href="#predict">Predict on test data</a></li>
   </ul>
 </nav>
 
@@ -337,7 +370,7 @@
 
   <!-- ── Overview ── -->
   <h1 id="overview">Config Parameter Manual</h1>
-  <p class="subtitle">Complete reference for all YAML configuration parameters used by <code>scripts/run.py</code>, <code>scripts/train_vae.py</code>, and <code>scripts/inverse_design.py</code>.</p>
+  <p class="subtitle">Complete reference for all YAML configuration parameters used by <code>scripts/run.py</code>, <code>scripts/train_vae.py</code>, <code>scripts/inverse_design.py</code>, <code>scripts/build_structures.py</code>, <code>scripts/predict.py</code>, and <code>scripts/diagnose.py</code>.</p>
 
   <!-- ── Pipeline overview figure ── -->
   <figure class="pipeline-figure" id="pipeline-figure">
@@ -345,7 +378,7 @@
     <figcaption>
       <strong>Figure 1 — Pipeline overview.</strong>
       Cheminfo takes DFT-optimised <code>.xyz</code> structure files and a matching properties CSV as input, then follows two parallel paths to predict polymer catalyst properties (M<sub>w</sub>, M<sub>n</sub>, comonomer affinity).
-      The <strong>GNN path</strong> (left) converts each structure into a PyTorch Geometric graph via <code>featurize.py</code> — encoding atomic numbers, 3D positions, and interatomic distances as Gaussian basis edge features — then trains one of four graph neural networks: SchNet, DimeNet++, CGCNN, or D-MPNN.
+      The <strong>GNN path</strong> (left) converts each structure into a PyTorch Geometric graph via <code>featurize.py</code> — encoding atomic numbers, 3D positions, and interatomic distances as Gaussian basis edge features — then trains one of six graph neural networks: SchNet, DimeNet++, CGCNN, D-MPNN, SphereNet, or CoMENet.
       The <strong>baseline path</strong> (right) computes rotationally invariant SOAP descriptors via DScribe and trains a Random Forest or XGBoost model on the resulting fixed-size fingerprints.
       All models support <strong>predictive uncertainty estimation</strong> (MC dropout for GNNs, tree-variance ensemble for RF) and are evaluated under cross-validation (LOOCV, k-fold, or scaffold-stratified).
       The <strong>inverse design</strong> module (bottom) uses a Graph VAE to encode all known catalysts into a smooth latent space; Bayesian optimisation (BoTorch) then searches that space for latent vectors that decode into new catalyst compositions predicted to meet user-specified property targets.
@@ -355,16 +388,17 @@
   <p>Each model has its own standalone YAML file in <code>configs/</code>. Every file is divided into sections; not all sections apply to every model — the table below summarises which sections each model uses.</p>
 
   <table class="param-table">
-    <thead><tr><th>Section</th><th>SchNet</th><th>DimeNet++</th><th>CGCNN</th><th>D-MPNN</th><th>RF</th><th>XGBoost</th><th>VAE</th></tr></thead>
+    <thead><tr><th>Section</th><th>SchNet</th><th>DimeNet++</th><th>CGCNN</th><th>D-MPNN</th><th>SphereNet</th><th>CoMENet</th><th>RF</th><th>XGBoost</th><th>VAE</th></tr></thead>
     <tbody>
-      <tr><td class="key">model</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
-      <tr><td class="key">data</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
-      <tr><td class="key">split</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>—</td></tr>
-      <tr><td class="key">scaling</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>—</td></tr>
-      <tr><td class="key">training</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>—</td><td>—</td><td>✓</td></tr>
-      <tr><td class="key">uncertainty</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>—</td></tr>
-      <tr><td class="key">soap</td><td>—</td><td>—</td><td>—</td><td>—</td><td>✓</td><td>✓</td><td>—</td></tr>
-      <tr><td class="key">output</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>—</td></tr>
+      <tr><td class="key">model</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+      <tr><td class="key">data</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td></tr>
+      <tr><td class="key">data.features</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>—</td><td>—</td><td>—</td></tr>
+      <tr><td class="key">split</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>—</td></tr>
+      <tr><td class="key">scaling</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>—</td></tr>
+      <tr><td class="key">training</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>—</td><td>—</td><td>✓</td></tr>
+      <tr><td class="key">uncertainty</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>—</td></tr>
+      <tr><td class="key">soap</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td><td>✓</td><td>✓</td><td>—</td></tr>
+      <tr><td class="key">output</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>✓</td><td>—</td></tr>
     </tbody>
   </table>
 
@@ -375,14 +409,68 @@
 python scripts/run.py configs/dimenet.yaml
 python scripts/run.py configs/cgcnn.yaml
 python scripts/run.py configs/mpnn.yaml
+python scripts/run.py configs/spherenet.yaml
+python scripts/run.py configs/comenet.yaml
 python scripts/run.py configs/rf.yaml
-python scripts/run.py configs/xgboost.yaml</code></pre>
+python scripts/run.py configs/xgboost.yaml
+python scripts/run.py configs/gpr.yaml       # small-data default (N ≤ 200)
+python scripts/run.py configs/tabpfn.yaml    # in-context tabular transformer</code></pre>
+
+  <div class="note">
+    <strong>Small dataset (N ≤ 200)? Start here.</strong> Training a 3D GNN from scratch needs roughly N ≳ 1000; below that it typically returns near-zero or negative CV R². The sample-efficient path is a descriptor + a small-data model:
+    <ul style="margin-top:6px; padding-left:18px;">
+      <li><strong>Model</strong> — <a href="#gpr">GPR</a> (usually best; calibrated uncertainty) or <a href="#tabpfn">TabPFN</a>, via <code>configs/gpr.yaml</code> / <code>configs/tabpfn.yaml</code>.</li>
+      <li><strong>Descriptor</strong> — metal-centered <a href="#sec-soap">SOAP</a> (<code>soap.center: metal</code>), or frozen <a href="#sec-pretrained">MACE embeddings</a> (<code>data.descriptor: pretrained</code>). Append DFT/steric descriptors and reaction conditions via <code>data.features</code>.</li>
+      <li><strong>Evaluation</strong> — <code>split.mode: repeated_kfold</code> for pooled predictions with bootstrap CIs and a dummy-baseline reference (see <a href="#sec-split">split</a>).</li>
+      <li><strong>Scaling</strong> — <code>scaling.targets: log-standard</code> for molecular weights (see <a href="#sec-scaling">scaling</a>).</li>
+    </ul>
+  </div>
+
+  <h3>Choosing a training mode</h3>
+  <p>Use <code>--split cv</code> (default) for small datasets and <code>--split holdout</code> when you have enough data for a dedicated test set:</p>
+  <table class="param-table">
+    <thead><tr><th>Dataset size</th><th>Recommended mode</th><th>Command</th><th>Checkpoint produced</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>N ≤ 200</td>
+        <td><strong>LOOCV</strong> (cross-validation)</td>
+        <td><code>--split cv --cv loocv</code> (default)</td>
+        <td><code>fold0_checkpoint.pt … foldN_checkpoint.pt</code> — used as ensemble for inference</td>
+      </tr>
+      <tr>
+        <td>200 &lt; N ≤ 1000</td>
+        <td><strong>k-fold CV</strong></td>
+        <td><code>--split cv --cv kfold --k 10</code></td>
+        <td><code>fold0_checkpoint.pt … fold9_checkpoint.pt</code> — ensemble</td>
+      </tr>
+      <tr style="background:#faf5ff;">
+        <td>N &gt; 500 ✓ <em>holdout</em></td>
+        <td><strong>Held-out test set</strong></td>
+        <td><code>--split holdout --val-frac 0.1 --test-frac 0.1</code></td>
+        <td><code>best_checkpoint.pt</code> — single file, selected by lowest val loss</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <pre><code># Cross-validation (small dataset, default)
+python scripts/train.py --model schnet --target Mw --config configs/schnet.yaml
+
+# Holdout split (large dataset, N > 500) — produces one best_checkpoint.pt
+python scripts/train.py --model schnet --target Mw --config configs/schnet.yaml \
+    --split holdout --val-frac 0.1 --test-frac 0.1
+
+# Inference on new structures (works for both CV and holdout)
+python scripts/predict.py \
+    --model-config configs/schnet.yaml \
+    --results-dir  results/schnet/Mw \
+    --xyz-dir      data/new_structures/</code></pre>
+
   <p>For the Graph VAE (inverse design pipeline):</p>
-  <pre><code># Step 1 – train the VAE
-python scripts/train_vae.py --config configs/vae.yaml --targets Mw Mn comonomer_affinity
+  <pre><code># Step 1 – train the VAE (targets read from data.targets in vae.yaml)
+python scripts/train_vae.py --config configs/vae.yaml
 
 # Step 2 – propose new catalyst candidates
-python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candidates 10</code></pre>
+python scripts/inverse_design.py --target Mw=200000 --target comonomer_affinity=0.4 --n-candidates 10</code></pre>
 
 
   <!-- ════════════════════ SHARED SECTIONS ════════════════════ -->
@@ -416,38 +504,648 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
         <td class="key">scaffold_col</td><td class="type">str / null</td><td class="default">null</td>
         <td>Name of the CSV column containing scaffold family labels. Required only when <code>split.mode</code> is <code>scaffold</code>. Set to <code>null</code> for standard CV.</td>
       </tr>
+      <tr id="sec-descriptor" style="background:#faf5ff;">
+        <td class="key">descriptor</td><td class="type">str</td><td class="default">soap</td>
+        <td><strong>Baseline models only</strong> (RF/XGBoost/GPR/TabPFN). Which structural descriptor represents each catalyst:
+          <ul style="margin-top:6px; padding-left:18px;">
+            <li><strong>soap</strong> — DScribe SOAP fingerprint (see the <a href="#sec-soap">soap</a> section).</li>
+            <li><strong>pretrained</strong> — per-structure embedding from a frozen pretrained MACE model (see the <a href="#sec-pretrained">pretrained</a> section). The sample-efficient choice for N ≤ 200: the representation is transferred from millions of DFT structures instead of learned from your handful of labels. Requires <code>pip install mace-torch</code>.</li>
+          </ul>
+        </td>
+      </tr>
+      <tr>
+        <td class="key">features</td><td class="type">list[str] / null</td><td class="default">null</td>
+        <td>Optional list of numeric column names in <code>properties_csv</code> used as scalar input features (e.g. reaction temperature, pressure, HOMO/LUMO energies). <strong>GNN models:</strong> z-scored (full-dataset stats) with NaN imputed as 0, then concatenated with the graph embedding before the output head (mid-fusion — see below). <strong>Baseline models:</strong> appended as extra columns to the descriptor matrix (SOAP or pretrained), NaN imputed as the column mean; standardisation happens per-fold inside the model. Omit or set to <code>null</code> to use the structure alone.</td>
+      </tr>
     </tbody>
   </table>
 
   <div class="warning">
-    <strong>Graph cache:</strong> The dataset hashes <code>(cutoff, n_gaussians, targets, FEATURIZE_VERSION)</code> and caches preprocessed graphs to <code>data/processed_graphs/</code>. If you change <code>cutoff</code> or <code>n_gaussians</code>, delete that directory to force a rebuild. <code>FEATURIZE_VERSION</code> is a constant in <code>src/data/featurize.py</code> that is bumped whenever the graph schema changes (e.g., when triplet indices <code>idx_kj</code>/<code>idx_ji</code> were added for DimeNet++); old cache files are automatically ignored when the version changes.
+    <strong>Graph cache:</strong> The dataset hashes <code>(cutoff, n_gaussians, targets, feature_cols, FEATURIZE_VERSION)</code> and caches preprocessed graphs to <code>data/processed_graphs/</code>. If you change <code>cutoff</code>, <code>n_gaussians</code>, or <code>features</code>, delete that directory to force a rebuild. <code>FEATURIZE_VERSION</code> is a constant in <code>src/data/featurize.py</code> that is bumped whenever the graph schema changes; old cache files are automatically ignored. Current version: <strong>5</strong> (includes triplet indices for DimeNet++, quad indices for SphereNet, reference triplet index for CoMENet, and <code>CatalystData.__inc__</code> / <code>__cat_dim__</code> overrides for correct batching of custom index tensors and <code>global_feat</code>).
   </div>
 
 
-  <h2 id="sec-split">split</h2>
-  <p>Controls cross-validation strategy. Applies to all predictive models (not VAE).</p>
+  <!-- ── Global Feature Fusion ── -->
+  <h2 id="sec-features">data.features — Global Feature Fusion</h2>
+  <p><strong>GNN models only.</strong> Fuses scalar experimental or computed properties (e.g. reaction temperature, pressure, HOMO/LUMO energies) with the molecular graph embedding as additional input features. Omit the key entirely (or set it to <code>null</code>) to use the molecular structure alone — the behaviour is identical to before this feature was added.</p>
 
+  <h3>Why mid-fusion? Three approaches compared</h3>
+  <p>There are three places in a GNN pipeline where scalar features can enter. The approach implemented here is <strong>Option C — mid-fusion</strong>.</p>
+
+  <table class="param-table">
+    <thead><tr><th>Option</th><th>Where features enter</th><th>Features influence message passing?</th><th>Model surgery required</th><th>Best for</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><strong>A — Late fusion</strong><br><code style="font-size:11px">pred = pred_GNN + pred_feat</code></td>
+        <td>Separate MLP on features; output summed with GNN output</td>
+        <td>No</td>
+        <td>None — zero model changes</td>
+        <td>Quick baseline; features and structure predict independently</td>
+      </tr>
+      <tr>
+        <td><strong>B — Early fusion</strong><br><code style="font-size:11px">[atom_feat ‖ global_feat] → GNN</code></td>
+        <td>Broadcast to every atom feature before message passing</td>
+        <td>Yes — every edge message carries global properties</td>
+        <td>Atom embedding dimension changes in all models</td>
+        <td>Features correlated with local bonding (e.g. partial charges, per-atom DDEC)</td>
+      </tr>
+      <tr style="background:#faf5ff;">
+        <td><strong>C — Mid-fusion ✓ implemented</strong><br><code style="font-size:11px">[graph_emb ‖ feat] → output MLP</code></td>
+        <td>Concatenated with the pooled graph embedding before the output head</td>
+        <td>No — but features modulate the structural fingerprint at readout</td>
+        <td>Output block only; all existing checkpoints still load</td>
+        <td>Global electronic/thermodynamic properties (HOMO, LUMO, T, P); standard in GNN literature</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <!-- Mid-fusion architecture diagram -->
+  <figure style="margin:28px 0;">
+    <svg viewBox="0 0 720 540" xmlns="http://www.w3.org/2000/svg"
+         style="width:100%;max-width:720px;display:block;margin:0 auto;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+      <defs>
+        <marker id="mf-ab" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0,0 8,3 0,6" fill="#2b6cb0"/></marker>
+        <marker id="mf-ag" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0,0 8,3 0,6" fill="#276749"/></marker>
+        <marker id="mf-ap" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0,0 8,3 0,6" fill="#6b46c1"/></marker>
+        <marker id="mf-as" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0,0 8,3 0,6" fill="#718096"/></marker>
+      </defs>
+
+      <!-- panel -->
+      <rect width="720" height="540" rx="10" fill="#f8f9fc" stroke="#e2e8f0" stroke-width="1.5"/>
+
+      <!-- title -->
+      <text x="360" y="34" text-anchor="middle" font-size="14" font-weight="700" fill="#1a1a2e">Option C — Mid-Fusion Architecture</text>
+
+      <!-- ── LEFT BRANCH: structure ── -->
+      <!-- label -->
+      <text x="160" y="65" text-anchor="middle" font-size="11" font-weight="700" fill="#2b6cb0" letter-spacing="0.5">STRUCTURE PATH</text>
+
+      <!-- input: xyz files -->
+      <rect x="60" y="74" width="200" height="52" rx="7" fill="#ebf4ff" stroke="#2b6cb0" stroke-width="1.5"/>
+      <text x="160" y="97" text-anchor="middle" font-size="12" font-weight="700" fill="#2b6cb0">Molecular Graphs</text>
+      <text x="160" y="114" text-anchor="middle" font-size="10.5" fill="#4a5568">one .xyz file per catalyst</text>
+
+      <!-- arrow → GNN -->
+      <line x1="160" y1="126" x2="160" y2="160" stroke="#2b6cb0" stroke-width="2" marker-end="url(#mf-ab)"/>
+
+      <!-- GNN encoder -->
+      <rect x="60" y="160" width="200" height="80" rx="7" fill="#1a1a2e" stroke="#2b6cb0" stroke-width="1.5"/>
+      <text x="160" y="185" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">GNN Encoder</text>
+      <text x="160" y="203" text-anchor="middle" font-size="10" fill="#a0aec0">SchNet · DimeNet++ · CGCNN</text>
+      <text x="160" y="219" text-anchor="middle" font-size="10" fill="#a0aec0">D-MPNN · SphereNet · CoMENet</text>
+      <!-- internal label -->
+      <text x="160" y="232" text-anchor="middle" font-size="9" fill="#667eea">message passing + global pool</text>
+
+      <!-- arrow → embedding -->
+      <line x1="160" y1="240" x2="160" y2="276" stroke="#2b6cb0" stroke-width="2" marker-end="url(#mf-ab)"/>
+
+      <!-- graph embedding badge -->
+      <rect x="72" y="276" width="176" height="46" rx="7" fill="#ebf4ff" stroke="#2b6cb0" stroke-width="1.5"/>
+      <text x="160" y="297" text-anchor="middle" font-size="11.5" font-weight="700" fill="#2b6cb0">Graph Embedding</text>
+      <text x="160" y="314" text-anchor="middle" font-size="11" fill="#4a5568">[ B ,  H ]</text>
+
+      <!-- arrow → concat (diagonal down-right) -->
+      <line x1="200" y1="322" x2="302" y2="378" stroke="#2b6cb0" stroke-width="2" marker-end="url(#mf-ab)"/>
+
+      <!-- ── RIGHT BRANCH: scalar features ── -->
+      <!-- label -->
+      <text x="560" y="65" text-anchor="middle" font-size="11" font-weight="700" fill="#276749" letter-spacing="0.5">FEATURE PATH  (optional)</text>
+
+      <!-- input: CSV columns -->
+      <rect x="460" y="74" width="200" height="52" rx="7" fill="#f0fff4" stroke="#276749" stroke-width="1.5"/>
+      <text x="560" y="94" text-anchor="middle" font-size="12" font-weight="700" fill="#276749">Scalar Feature Columns</text>
+      <text x="560" y="109" text-anchor="middle" font-size="10" fill="#4a5568">T, P, time, HOMO, LUMO …</text>
+      <text x="560" y="122" text-anchor="middle" font-size="10" fill="#4a5568">(numeric cols in properties.csv)</text>
+
+      <!-- arrow → z-score -->
+      <line x1="560" y1="126" x2="560" y2="160" stroke="#276749" stroke-width="2" marker-end="url(#mf-ag)"/>
+
+      <!-- z-score box -->
+      <rect x="460" y="160" width="200" height="80" rx="7" fill="#f0fff4" stroke="#276749" stroke-width="1.5"/>
+      <text x="560" y="185" text-anchor="middle" font-size="12" font-weight="700" fill="#276749">Z-Score Normalise</text>
+      <text x="560" y="203" text-anchor="middle" font-size="10" fill="#4a5568">μ, σ from full dataset (no leakage)</text>
+      <text x="560" y="219" text-anchor="middle" font-size="10" fill="#4a5568">NaN → 0  (= column mean)</text>
+      <text x="560" y="234" text-anchor="middle" font-size="9" fill="#48bb78">fixed before any train/val split</text>
+
+      <!-- arrow → feature vector -->
+      <line x1="560" y1="240" x2="560" y2="276" stroke="#276749" stroke-width="2" marker-end="url(#mf-ag)"/>
+
+      <!-- feature vector badge -->
+      <rect x="472" y="276" width="176" height="46" rx="7" fill="#f0fff4" stroke="#276749" stroke-width="1.5"/>
+      <text x="560" y="297" text-anchor="middle" font-size="11.5" font-weight="700" fill="#276749">Feature Vector</text>
+      <text x="560" y="314" text-anchor="middle" font-size="11" fill="#4a5568">[ B ,  k ]</text>
+
+      <!-- arrow → concat (diagonal down-left) -->
+      <line x1="520" y1="322" x2="418" y2="378" stroke="#276749" stroke-width="2" marker-end="url(#mf-ag)"/>
+
+      <!-- "no features" bypass label -->
+      <text x="360" y="310" text-anchor="middle" font-size="10" fill="#718096" font-style="italic">if features omitted → bypass (k = 0)</text>
+      <line x1="360" y1="316" x2="360" y2="376" stroke="#cbd5e0" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#mf-as)"/>
+
+      <!-- ── CONCAT ── -->
+      <rect x="272" y="378" width="176" height="46" rx="23" fill="#faf5ff" stroke="#6b46c1" stroke-width="2"/>
+      <text x="360" y="398" text-anchor="middle" font-size="12" font-weight="700" fill="#6b46c1">⊕  Concatenate</text>
+      <text x="360" y="415" text-anchor="middle" font-size="11" fill="#4a5568">[ B ,  H + k ]</text>
+
+      <!-- arrow → output head -->
+      <line x1="360" y1="424" x2="360" y2="458" stroke="#6b46c1" stroke-width="2" marker-end="url(#mf-ap)"/>
+
+      <!-- output head -->
+      <rect x="234" y="458" width="252" height="48" rx="7" fill="#1a1a2e" stroke="#6b46c1" stroke-width="1.5"/>
+      <text x="360" y="479" text-anchor="middle" font-size="12" font-weight="700" fill="#fff">Output MLP Head</text>
+      <text x="360" y="496" text-anchor="middle" font-size="10" fill="#a0aec0">Linear( H+k → n_targets ) + activations</text>
+
+      <!-- arrow → predictions -->
+      <line x1="360" y1="506" x2="360" y2="526" stroke="#718096" stroke-width="2" marker-end="url(#mf-as)"/>
+
+      <!-- predictions -->
+      <text x="360" y="537" text-anchor="middle" font-size="13" font-weight="700" fill="#1a1a2e">Predictions  [ B ,  T ]</text>
+    </svg>
+    <figcaption style="margin-top:14px;font-size:13px;color:#4a5568;max-width:680px;margin-left:auto;margin-right:auto;line-height:1.65;">
+      <strong>Figure — Mid-fusion (Option C).</strong>
+      The molecular graph passes through the GNN encoder (message passing + global pooling) to produce a fixed-size graph embedding <code>[B, H]</code>.
+      In parallel, any numeric columns listed under <code>data.features</code> are z-scored using full-dataset statistics (preventing data leakage) and NaN values are imputed to the column mean.
+      The graph embedding and the feature vector are <strong>concatenated</strong> into <code>[B, H+k]</code> and passed through the output MLP head to produce predictions.
+      When <code>data.features</code> is omitted, <code>k = 0</code> and the dashed bypass path is taken — the model is identical to the no-features case with no overhead.
+    </figcaption>
+  </figure>
+
+  <h3>How it works</h3>
+  <div class="how-it-works">
+    <p><strong>Data side (dataset.py / featurize.py):</strong></p>
+    <ul>
+      <li>At dataset construction time, the listed columns are read from <code>properties_csv</code>.</li>
+      <li>Each column is <strong>z-scored using the full-dataset mean and std</strong> (computed once before any train/val split). Using full-dataset statistics for <em>input features</em> does not introduce data leakage — only target statistics must be fitted per fold.</li>
+      <li>NaN values are imputed to <strong>0</strong> (which equals the column mean after standardisation).</li>
+      <li>The resulting scaled vector (shape <code>[k]</code>, where k = number of feature columns) is stored as <code>global_feat [1, k]</code> in each <code>CatalystData</code> graph object.</li>
+      <li>The PyG <code>DataLoader</code> batches these into <code>global_feat [B, k]</code> via the <code>__cat_dim__</code> override in <code>CatalystData</code>.</li>
+      <li>The cache hash includes <code>feature_cols</code>, so adding or removing columns automatically invalidates the cache.</li>
+    </ul>
+    <p><strong>Model side — mid-fusion architecture:</strong></p>
+    <ul>
+      <li>For <strong>SchNet, CGCNN, D-MPNN</strong>: the graph embedding <code>[B, H]</code> is concatenated with <code>global_feat [B, k]</code> to give <code>[B, H+k]</code>, which is then passed through the output MLP head.</li>
+      <li>For <strong>DimeNet++, SphereNet, CoMENet</strong>: the per-output-block graph embeddings (<code>[B, out_emb]</code> each) are summed first, then concatenated with <code>global_feat [B, k]</code>, and projected by a single linear layer to the targets.</li>
+      <li>When <code>n_global_feat = 0</code> (no features listed), the original code path is used unchanged — there is no performance overhead.</li>
+    </ul>
+  </div>
+
+  <h3>Example config</h3>
+  <pre><code>data:
+  xyz_dir: data/xyz
+  properties_csv: data/properties.csv
+  targets:
+    - Mw
+  features:              # optional — remove to use structure only
+    - temperature_K      # reaction temperature (K)
+    - pressure_bar       # reaction pressure (bar)
+    - reaction_time_h    # reaction time (h)
+    - HOMO               # computed HOMO energy (eV)
+    - LUMO               # computed LUMO energy (eV)
+    - binding_energy     # binding energy from DFT (kcal/mol)</code></pre>
+
+  <div class="note">
+    <strong>Feature scaling is leakage-free.</strong> The z-score statistics are computed over all samples before the train/val split and are fixed for the entire run. This is correct because these are <em>input</em> features, not targets. In contrast, target scaling (controlled by <code>scaling.targets</code>) is re-fitted independently for each CV fold on training samples only.
+  </div>
+
+  <div class="warning">
+    <strong>Cache invalidation:</strong> Adding, removing, or reordering <code>features</code> changes the cache hash. Delete <code>data/processed_graphs/</code> after any change to this list.
+  </div>
+
+  <h2 id="sec-split">split</h2>
+  <p>Controls how data is partitioned for training and evaluation. Two top-level modes are available via <code>scripts/train.py --split</code>: cross-validation (CV) for small datasets, and a fixed holdout split for larger ones. Applies to all predictive models (not VAE).</p>
+
+  <h3>Top-level mode: <code>--split cv</code> vs <code>--split holdout</code></h3>
+
+  <table class="param-table">
+    <thead><tr><th>CLI flag</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="key">--split cv</td><td class="type">str</td><td class="default">cv</td>
+        <td>Cross-validation mode. Trains one model per fold; all fold checkpoints are used as an <strong>ensemble</strong> for inference (<code>predict.py</code>). Recommended for N ≤ 500. Choose the CV strategy with <code>--cv</code> below.</td>
+      </tr>
+      <tr style="background:#faf5ff;">
+        <td class="key">--split holdout</td><td class="type">str</td><td class="default">—</td>
+        <td>Fixed train / val / test split. Trains a <strong>single model</strong>; the checkpoint with the lowest validation loss is saved as <code>best_checkpoint.pt</code> — one file, ready for direct inference. Recommended for N &gt; 500.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Holdout-mode parameters</h3>
+  <table class="param-table">
+    <thead><tr><th>CLI flag</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="key">--val-frac</td><td class="type">float</td><td class="default">0.1</td>
+        <td>Fraction of N assigned to the <strong>validation set</strong>. Used every epoch to compute val loss; the epoch with the lowest val loss determines <code>best_checkpoint.pt</code>. Not used for scoring — only for early stopping.</td>
+      </tr>
+      <tr>
+        <td class="key">--test-frac</td><td class="type">float</td><td class="default">0.1</td>
+        <td>Fraction of N assigned to the <strong>test set</strong>. Evaluated once at the end using <code>best_checkpoint.pt</code>. These samples are never seen during training or early stopping. The R²/RMSE reported in <code>metrics.json</code> is the test-set score.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="note">
+    <strong>Outputs from holdout mode.</strong>
+    <ul style="margin-top:6px; padding-left:18px;">
+      <li><code>best_checkpoint.pt</code> — model weights at the best val-loss epoch</li>
+      <li><code>train_idx.npy</code>, <code>val_idx.npy</code>, <code>test_idx.npy</code> — dataset index arrays for reproducibility</li>
+      <li><code>scaler.json</code>, <code>loss_curves.json</code>, <code>loss_curves.png</code> — same as CV mode</li>
+      <li><code>metrics.json</code>, <code>parity_*.png</code>, <code>y_true.npy</code>, <code>y_pred.npy</code> — evaluated on the test set</li>
+    </ul>
+    <code>predict.py</code> automatically detects <code>best_checkpoint.pt</code> and loads it as a single model instead of an ensemble.
+  </div>
+
+  <pre><code># Holdout split — 80% train / 10% val / 10% test (recommended for N > 500)
+python scripts/train.py --model schnet --target Mw --config configs/schnet.yaml \
+    --split holdout --val-frac 0.1 --test-frac 0.1
+
+# Larger val fraction — useful when val loss is noisy (small N per split)
+python scripts/train.py --model schnet --target Mw --config configs/schnet.yaml \
+    --split holdout --val-frac 0.15 --test-frac 0.15</code></pre>
+
+  <h3>CV-mode parameters</h3>
   <table class="param-table">
     <thead><tr><th>Key</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
     <tbody>
       <tr>
-        <td class="key">mode</td><td class="type">str</td><td class="default">kfold</td>
+        <td class="key">mode / --cv</td><td class="type">str</td><td class="default">loocv</td>
         <td>
-          CV strategy. Three options:
+          CV strategy. Four options:
           <ul style="margin-top:6px; padding-left:18px;">
             <li><strong>loocv</strong> — Leave-one-out CV. Trains N models (one per sample). Recommended for N ≤ 200. No <code>k</code> or <code>seed</code> needed.</li>
-            <li><strong>kfold</strong> — Random k-fold. Faster than LOOCV. Use with larger datasets.</li>
+            <li><strong>kfold</strong> — Random k-fold. Faster than LOOCV. Use with larger datasets (200 &lt; N ≤ 1000).</li>
+            <li><strong>repeated_kfold</strong> — k-fold repeated with <code>n_repeats</code> different shuffles (<code>run.py</code> only). <strong>Recommended for small N.</strong> A single k-fold split's score depends heavily on the luck of which samples land together; repeating with several seeds and pooling the out-of-fold predictions averages that luck out. See the note below.</li>
             <li><strong>scaffold</strong> — Scaffold-stratified k-fold. Requires <code>data.scaffold_col</code>. Evaluates generalisation across scaffold families.</li>
           </ul>
         </td>
       </tr>
       <tr>
-        <td class="key">k</td><td class="type">int</td><td class="default">5</td>
-        <td>Number of folds. Used only for <code>kfold</code> and <code>scaffold</code> modes. Ignored for <code>loocv</code>.</td>
+        <td class="key">k / --k</td><td class="type">int</td><td class="default">5</td>
+        <td>Number of folds. Used only for <code>kfold</code>, <code>repeated_kfold</code>, and <code>scaffold</code> modes. Ignored for <code>loocv</code>.</td>
       </tr>
       <tr>
-        <td class="key">seed</td><td class="type">int</td><td class="default">42</td>
+        <td class="key">n_repeats</td><td class="type">int</td><td class="default">5</td>
+        <td>Number of independent k-fold shuffles for <code>repeated_kfold</code> (seeds <code>seed</code> … <code>seed + n_repeats − 1</code>). Ignored for other modes. Total folds trained = <code>k × n_repeats</code>.</td>
+      </tr>
+      <tr>
+        <td class="key">seed / --seed</td><td class="type">int</td><td class="default">42</td>
         <td>Random seed for fold assignment. Fix this to ensure reproducible splits across runs.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="note">
+    <strong>Repeated k-fold and honest small-N metrics (<code>repeated_kfold</code>).</strong> At N ≤ 200 the R² from a single split is dominated by which samples happened to be held out. <code>run.py</code> mitigates this in two ways:
+    <ul style="margin-top:6px; padding-left:18px;">
+      <li><strong>Pooling across repeats</strong> — each sample is predicted once per repeat; the per-sample predictions are averaged before scoring, and the per-repeat R² spread (mean ± std) is reported so you can see how split-sensitive the result is.</li>
+      <li><strong>Bootstrap confidence intervals</strong> — <code>metrics.json</code> includes 95% CIs on R²/RMSE/MAE (2000 resamples of the pooled out-of-fold predictions). With few points the CI is wide — judge a model by its interval, not the point estimate. Runs with &lt; 30 out-of-fold points print a warning.</li>
+      <li><strong>Dummy baseline</strong> — a train-fold-mean predictor is scored alongside the model (the <code>dummy_baseline</code> block in <code>metrics.json</code>). A model whose CI does not clearly clear the dummy has learned nothing at this N.</li>
+    </ul>
+  </div>
+
+  <div class="note">
+    <strong>What is cross-validation?</strong> CV estimates how well a model generalises to unseen data by repeatedly partitioning the dataset into a <em>training</em> portion and a <em>validation</em> portion. Each sample is predicted exactly once by a model that never saw it during training; these <em>out-of-fold</em> predictions are concatenated and scored to give the R²/RMSE/MAE in <code>metrics.json</code>. After CV, inference uses all fold checkpoints as an ensemble.
+  </div>
+
+  <div class="note">
+    <strong>Leave-one-out CV (<code>loocv</code>).</strong> The validation set in each fold is a <em>single</em> sample. For N samples, CV runs N rounds:
+    <ul style="margin-top:6px; padding-left:18px;">
+      <li>Round 1 — train on samples 2…N, predict sample 1.</li>
+      <li>Round 2 — train on samples 1, 3…N, predict sample 2.</li>
+      <li>… and so on, leaving out one different sample each round.</li>
+    </ul>
+    It is the extreme case of k-fold where <strong>k = N</strong>. Because each model trains on nearly the whole dataset (N−1 samples), LOOCV squeezes the most signal out of small datasets — hence the <strong>N ≤ 200</strong> recommendation — at the cost of training N separate models.
+  </div>
+
+  <div class="note">
+    <strong>k-fold CV (<code>kfold</code>).</strong> The dataset is shuffled (using <code>seed</code>) and split into <code>k</code> equal-sized folds. In each round one fold (≈ 1/k of the data) is held out for validation while the remaining k−1 folds are used for training. With k=5 this trains only 5 models instead of N, making it much faster than LOOCV. Each fold model sees ≈ 80% of the data. Prefer <code>kfold</code> when N rounds would be impractical, or switch to <code>holdout</code> when N &gt; 500.
+  </div>
+
+  <div class="warning">
+    <strong>The default CV mode differs by entry point.</strong> <code>scripts/train.py</code> defaults to <code>--split cv --cv loocv</code>, whereas <code>scripts/run.py</code> takes <code>split.mode</code> from the YAML (the bundled configs set <code>kfold</code>, k=5). Align the CV mode before comparing results across the two scripts.
+  </div>
+
+  <!-- ── How R² is computed from CV ── -->
+  <h3 id="sec-r2-cv">How R² is computed from cross-validation</h3>
+
+  <p>Regardless of whether you use LOOCV, k-fold, or scaffold CV, the R² in <code>metrics.json</code> is always computed the same way: by collecting one out-of-fold prediction per sample and computing <strong>one R² over all N samples at once</strong>.</p>
+
+  <h4>Step-by-step</h4>
+  <div class="how-it-works">
+    <ol style="padding-left:20px;">
+      <li>For each fold <em>j</em>, train on all samples <em>except</em> those in fold <em>j</em>, then predict the held-out samples. Each sample gets predicted exactly once by a model that never saw it.</li>
+      <li>After all folds, concatenate every (y<sub>true</sub>, ŷ) pair into a single list of N pairs.</li>
+      <li>Compute R² <strong>once</strong> on the full list:
+        <div class="formula">
+          SS<sub>res</sub> = Σᵢ (yᵢ − ŷᵢ)²&emsp;&emsp;(sum of squared prediction errors)<br>
+          SS<sub>tot</sub> = Σᵢ (yᵢ − ȳ)²&emsp;&emsp;(total variance; ȳ = mean of <em>all</em> N true values)<br>
+          R² = 1 − SS<sub>res</sub> / SS<sub>tot</sub>
+        </div>
+      </li>
+    </ol>
+  </div>
+
+  <h4>Concrete example — LOOCV, N = 5</h4>
+  <pre><code>Fold 0: train on [1,2,3,4]  →  predict sample 0  →  ŷ₀
+Fold 1: train on [0,2,3,4]  →  predict sample 1  →  ŷ₁
+Fold 2: train on [0,1,3,4]  →  predict sample 2  →  ŷ₂
+Fold 3: train on [0,1,2,4]  →  predict sample 3  →  ŷ₃
+Fold 4: train on [0,1,2,3]  →  predict sample 4  →  ŷ₄
+
+ȳ = mean(y₀, y₁, y₂, y₃, y₄)          ← global mean, all 5 true values
+
+R² = 1 − [(y₀−ŷ₀)² + (y₁−ŷ₁)² + (y₂−ŷ₂)² + (y₃−ŷ₃)² + (y₄−ŷ₄)²]
+         ─────────────────────────────────────────────────────────────
+         [(y₀−ȳ)²  + (y₁−ȳ)²  + (y₂−ȳ)²  + (y₃−ȳ)²  + (y₄−ȳ)² ]</code></pre>
+
+  <p>This is also called the <strong>LOOCV R²</strong> or <strong>Q²</strong> in the chemoinformatics literature: R² = 1 − PRESS / SS<sub>tot</sub>, where PRESS = Σ(yᵢ − ŷᵢ)² is the predicted residual error sum of squares.</p>
+
+  <h4>k-fold and scaffold CV work identically</h4>
+  <p>With k-fold CV the folds hold out <em>groups</em> of samples instead of one at a time, but the arithmetic is the same: after all k folds every sample has one out-of-fold prediction ŷᵢ, and R² is computed from all N pairs together.</p>
+
+  <h4>What this R² means vs a train-set R²</h4>
+  <table class="param-table" style="margin-top:8px;">
+    <thead><tr><th>R² type</th><th>What it measures</th><th>When to use</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><strong>CV R² (out-of-fold)</strong><br><em>what metrics.json reports</em></td>
+        <td>How well the model predicts samples it was <em>not</em> trained on. A proxy for generalisation to new catalysts.</td>
+        <td>Always. This is the only honest metric for small datasets.</td>
+      </tr>
+      <tr>
+        <td><strong>Train-set R²</strong></td>
+        <td>How well the model fits the training data. Approaches 1.0 for any sufficiently flexible model regardless of generalisation.</td>
+        <td>Useful only to diagnose underfitting (very low train R²). Never use to compare models.</td>
+      </tr>
+      <tr>
+        <td><strong>Holdout test R²</strong><br><em>from --split holdout</em></td>
+        <td>Evaluated on a fixed test set that was held out before any training started. The most trustworthy estimate when N is large enough.</td>
+        <td>N &gt; 500. Test set is used exactly once — no hyperparameter tuning on it.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="warning">
+    <strong>Common mistake: averaging per-fold R² instead of concatenating.</strong> Some tools report <em>mean(R²_fold_1, R²_fold_2, …)</em>. This gives a different — and usually more optimistic — number, especially for LOOCV where each fold has only one validation sample and per-fold R² is undefined (you cannot compute a meaningful R² from a single point). The code always uses the concatenated approach: one R² over all N out-of-fold predictions.
+  </div>
+
+
+  <!-- ── GNN + TabPFN end-to-end ── -->
+  <h3 id="sec-gnn-tabpfn-e2e">GNN + TabPFN end-to-end training</h3>
+
+  <p>
+    <code>scripts/train_gnn_tabpfn.py</code> trains the GNN encoder <em>directly</em> to
+    produce embeddings that are optimal for TabPFN in-context regression — not for a
+    surrogate MSE head. The result is a <code>best_checkpoint.pt</code> that is
+    drop-in compatible with <code>gnn_tabpfn.py</code> for inference.
+  </p>
+
+  <div class="warning">
+    <strong>Requires N ≥ 200 — the script aborts below that unless you pass <code>--force</code>.</strong> Both this end-to-end path and the two-stage <code>gnn_tabpfn.py</code> train a GNN encoder from your data; with fewer than ~200 labels the encoder cannot learn a useful representation, and the SPSA loop spends hours of TabPFN calls on a meaningless holdout metric (a real 50-sample run took 13 h and finished at R² = −0.69 on 5 test points). For N ≤ 200 use the descriptor path instead — <code>configs/tabpfn.yaml</code> or <code>configs/gpr.yaml</code> with <code>split.mode: repeated_kfold</code>. To feed TabPFN a <em>learned</em> structural representation at small N, use <code>data.descriptor: pretrained</code> (a frozen MACE GNN) rather than training one here.
+  </div>
+
+  <h4>Why end-to-end matters</h4>
+  <p>
+    In the two-stage pipeline (<code>train.py --split holdout</code> →
+    <code>gnn_tabpfn.py</code>) the GNN is trained with a standard MSE regression
+    head. TabPFN then uses those embeddings as features. There is no guarantee that an
+    MSE-optimal embedding is also optimal for TabPFN's in-context induction — the two
+    objectives differ.
+  </p>
+  <p>
+    End-to-end training closes this gap: the GNN encoder receives gradient signal
+    <em>directly from TabPFN's prediction error</em>, so it learns to produce
+    embeddings that make TabPFN's in-context regression as accurate as possible.
+  </p>
+
+  <h4>Meta-learning loop</h4>
+  <p>Each training epoch performs one meta-gradient step:</p>
+  <ol style="margin: 0 0 12px 24px;">
+    <li>Randomly split <code>train_idx</code> into <strong>ctx</strong> (support, ~70%) and
+        <strong>query</strong> (~30%).</li>
+    <li><code>ctx_emb = model.encode(ctx)</code> — <em>detached</em>, no gradient flows
+        through the support branch.</li>
+    <li><code>query_emb = model.encode(query)</code> — gradient is retained.</li>
+    <li>Per target: <code>TabPFN.fit(ctx_emb, y_ctx)</code> →
+        <code>predict(query_emb)</code> → MSE on query.</li>
+    <li><code>loss.backward()</code> via SPSA (see below) → <code>optimizer.step()</code>
+        updates GNN weights only (TabPFN weights never change).</li>
+  </ol>
+  <p>
+    Early stopping uses the full training set as context and predicts the held-out
+    validation set.  The checkpoint with the lowest validation TabPFN-MSE is saved.
+  </p>
+
+  <h4>SPSA gradient estimator</h4>
+  <p>
+    TabPFN is a frozen transformer distributed as a trained checkpoint; its
+    <code>predict()</code> method accepts NumPy arrays and returns NumPy arrays.
+    Because there is no exposed differentiable PyTorch forward, gradients cannot
+    flow through TabPFN directly.
+  </p>
+  <p>
+    The script uses <strong>Simultaneous Perturbation Stochastic Approximation (SPSA)</strong>
+    to estimate <em>∂(MSE)/∂X<sub>query</sub></em> from finite differences in random
+    directions:
+  </p>
+  <div class="formula">
+    ∂L/∂X_query &nbsp;≈&nbsp; (1/K) Σ<sub>k</sub> &nbsp;coeff<sub>k</sub> · U<sub>k</sub><br><br>
+    coeff<sub>k</sub> = g · (predict(X<sub>q</sub> + ε·U<sub>k</sub>) − predict(X<sub>q</sub> − ε·U<sub>k</sub>)) / (2ε)<br>
+    U<sub>k</sub> ~ N(0, I), &nbsp;&nbsp; g = ∂MSE/∂y<sub>pred</sub> &nbsp;(from upstream)
+  </div>
+  <p>
+    This is an <em>unbiased</em> estimator of the true gradient and requires only
+    <strong>2K TabPFN <code>predict()</code> calls per target per step</strong>,
+    regardless of embedding dimension H. Re-fitting is not needed in the backward
+    pass — the context is already fitted from the forward call.
+  </p>
+
+  <h4>Parameters</h4>
+  <table class="param-table">
+    <thead>
+      <tr><th>CLI flag</th><th>Default</th><th>Description</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="key">--meta-query-frac</td>
+        <td class="default">0.30</td>
+        <td>Fraction of training data used as the query (gradient target) each step.
+            Larger values reduce context size; smaller values reduce gradient signal.
+            Typical range: 0.20 – 0.40.</td>
+      </tr>
+      <tr>
+        <td class="key">--n-spsa</td>
+        <td class="default">8</td>
+        <td>Number of random SPSA directions K per backward pass.
+            Each step costs 2K TabPFN <code>predict()</code> calls per target.
+            K = 8 is fast; K = 16–32 gives lower-variance gradients.</td>
+      </tr>
+      <tr>
+        <td class="key">--spsa-eps</td>
+        <td class="default">0.01</td>
+        <td>Perturbation magnitude ε. Should be ~1 % of the typical embedding
+            magnitude. If gradients appear very small, increase ε; if noisy, decrease it.</td>
+      </tr>
+      <tr>
+        <td class="key">--val-frac / --test-frac</td>
+        <td class="default">0.10</td>
+        <td>Same as <code>--split holdout</code> in <code>train.py</code>.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h4>Understanding <code>--epochs</code> vs <code>--n-estimators-train</code></h4>
+  <p>These two parameters control completely different parts of training:</p>
+  <ul style="margin: 0 0 12px 24px;">
+    <li><strong><code>--epochs</code></strong> — how many times the GNN weights are updated (outer loop).</li>
+    <li><strong><code>--n-estimators-train</code></strong> — how many internal ensemble members TabPFN uses
+        <em>inside</em> each SPSA gradient call (accuracy of each gradient signal).</li>
+  </ul>
+  <p>One epoch looks like this:</p>
+  <pre>
+Epoch 1
+  ├─ split train → ctx (70%) + query (30%)
+  ├─ tabpfn.fit(ctx_embeddings, y_ctx)
+  ├─ for k in range(n_spsa):          ← 2K TabPFN predict() calls
+  │     tabpfn.predict(query + ε·U)   ← each predict uses --n-estimators-train ensembles
+  │     tabpfn.predict(query - ε·U)
+  └─ update GNN weights
+Epoch 2
+  ...
+Epoch N  ← done
+  </pre>
+  <p>
+    Think of it as a <em>sketch vs final version</em> analogy: during training, each
+    <code>predict()</code> call only needs to be directionally correct, so
+    <code>--n-estimators-train 1</code> (one ensemble member, fast and noisy) is sufficient.
+    At the final evaluation, <code>--n-estimators-eval 8</code> (8 members, called once)
+    gives accurate test metrics.
+  </p>
+  <table class="param-table">
+    <thead><tr><th>Parameter</th><th>Default</th><th>Role</th><th>Trade-off</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="key">--epochs</td>
+        <td class="default">from config</td>
+        <td>Outer GNN update iterations</td>
+        <td>More = better convergence; each epoch costs 2K·T TabPFN calls</td>
+      </tr>
+      <tr>
+        <td class="key">--n-estimators-train</td>
+        <td class="default">1</td>
+        <td>TabPFN ensemble size during SPSA</td>
+        <td>1 = fast but noisy gradient; 8 = 8× slower, smoother gradient</td>
+      </tr>
+      <tr>
+        <td class="key">--n-estimators-eval</td>
+        <td class="default">8</td>
+        <td>TabPFN ensemble size at final test evaluation only</td>
+        <td>Higher = more accurate final R²/RMSE; called once, not per epoch</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h4>Comparison: two-stage vs end-to-end</h4>
+  <table class="param-table">
+    <thead>
+      <tr><th></th><th>Two-stage (<code>train.py</code> → <code>gnn_tabpfn.py</code>)</th>
+          <th>End-to-end (<code>train_gnn_tabpfn.py</code>)</th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>GNN training objective</td>
+        <td>Standard MSE on target properties</td>
+        <td>TabPFN in-context MSE on query set</td>
+      </tr>
+      <tr>
+        <td>Gradient path</td>
+        <td>MSE → GNN only (TabPFN receives frozen embeddings)</td>
+        <td>MSE → SPSA → query embeddings → GNN encoder</td>
+      </tr>
+      <tr>
+        <td>Computation per epoch</td>
+        <td>One GNN forward/backward pass</td>
+        <td>GNN encode + 2K·T TabPFN predict calls + GNN backward</td>
+      </tr>
+      <tr>
+        <td>Recommended when</td>
+        <td>N ≥ 200, quick baseline</td>
+        <td>N ≥ 200, maximum accuracy from TabPFN matters</td>
+      </tr>
+      <tr>
+        <td>Output</td>
+        <td><code>best_checkpoint.pt</code></td>
+        <td><code>best_checkpoint.pt</code> (same format, drop-in compatible)</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h4>Usage</h4>
+  <pre>
+# Basic: train SchNet encoder end-to-end with TabPFN objective
+python scripts/train_gnn_tabpfn.py \
+    --model schnet --target Mw xH --config configs/schnet.yaml
+
+# Higher-quality gradients (K=16 directions, smaller query fraction)
+python scripts/train_gnn_tabpfn.py \
+    --model schnet --target Mw --config configs/schnet.yaml \
+    --n-spsa 16 --meta-query-frac 0.25
+
+# Then use the trained encoder for inference (same as two-stage stacking)
+python scripts/gnn_tabpfn.py \
+    --config configs/schnet.yaml \
+    --results-dir results/schnet_tabpfn_e2e/Mw
+  </pre>
+
+  <div class="warning">
+    <strong>SPSA gradient noise:</strong> SPSA estimates are unbiased but have higher
+    variance than exact gradients. If training is unstable, increase <code>--n-spsa</code>
+    (reduces variance) or decrease <code>--spsa-eps</code> (smaller perturbations).
+    The default K = 8 works well for embedding dimensions H ≤ 256.
+  </div>
+
+  <h4>TabPFN weights — download and offline use</h4>
+  <p>
+    TabPFN requires a pre-trained checkpoint (~43 MB). It is downloaded automatically
+    from HuggingFace on the <strong>first</strong> call to <code>TabPFNRegressor().fit()</code>
+    and cached at:
+  </p>
+  <div class="formula">~/.cache/tabpfn/tabpfn-v2-regressor.ckpt</div>
+  <p>
+    No path needs to be specified anywhere — the library finds the cache automatically.
+    All subsequent runs load from disk with no network access.
+  </p>
+  <p>
+    To run <strong>fully offline</strong> (e.g. on an HPC node without internet), set
+    one environment variable before running any script:
+  </p>
+  <pre>
+export HF_HUB_OFFLINE=1          # shell (add to ~/.bashrc to make permanent)
+
+# or inline per-command:
+HF_HUB_OFFLINE=1 python scripts/train_gnn_tabpfn.py --model schnet ...
+HF_HUB_OFFLINE=1 python scripts/predict_tabpfn.py ...
+  </pre>
+  <p>
+    With <code>HF_HUB_OFFLINE=1</code>, the HuggingFace hub skips all network checks
+    and reads directly from the local cache. If the <code>.ckpt</code> file is missing,
+    it will raise an error rather than attempting a download.
+  </p>
+
+  <table class="param-table">
+    <thead><tr><th>Situation</th><th>Fix</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>No internet on first run</td>
+        <td>Download on a machine with internet, then copy
+            <code>~/.cache/tabpfn/tabpfn-v2-regressor.ckpt</code>
+            to the same path on the target machine.</td>
+      </tr>
+      <tr>
+        <td><code>tabpfn &ge; 6.0</code> installed</td>
+        <td>Requires a paid account and <code>TABPFN_TOKEN</code> env var.
+            Use <code>pip install "tabpfn&gt;=2.0.0,&lt;6.0.0"</code> for the free version.</td>
       </tr>
     </tbody>
   </table>
@@ -466,12 +1164,22 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
           <ul style="margin-top:6px; padding-left:18px;">
             <li><strong>standard</strong> — Z-score normalisation: subtract mean, divide by std. Good general choice.</li>
             <li><strong>minmax</strong> — Scale to [0, 1]. Useful when targets have hard physical bounds.</li>
+            <li><strong>log</strong> — log<sub>10</sub>(y). For strictly positive, log-distributed targets such as molecular weights (M<sub>w</sub>, M<sub>n</sub>). Requires y &gt; 0; non-positive values are set to NaN and reported.</li>
+            <li><strong>log-standard</strong> — Z-score of log<sub>10</sub>(y). <strong>Recommended for M<sub>w</sub>/M<sub>n</sub>.</strong> Molecular weights span orders of magnitude; without a log transform, plain <code>standard</code> scaling lets the largest samples dominate the MSE and biases the fit toward the high end.</li>
             <li><strong>none</strong> — No scaling. Use only if targets are already on a similar scale.</li>
           </ul>
         </td>
       </tr>
     </tbody>
   </table>
+
+  <div class="note">
+    <strong>Uncertainty under log scaling.</strong> The log transform is nonlinear, so a predictive std cannot be un-scaled by a simple multiply. <code>TargetScaler.inverse_transform_std()</code> uses the delta method — σ<sub>orig</sub> ≈ |ŷ| · ln(10) · σ<sub>log</sub> — and therefore requires the prediction in original units (<code>y_ref</code>); <code>run.py</code> passes this automatically. Note that error bars become asymmetric in original units even though they are symmetric in log space.
+  </div>
+
+  <div class="warning">
+    <strong>Log scaling is <code>run.py</code> only.</strong> The <code>scripts/train.py</code> trainer applies scaling as a linear tensor operation and cannot express a log transform; it raises an explicit error for <code>log</code>/<code>log-standard</code>. Use <code>scripts/run.py</code> for log-scaled targets.
+  </div>
 
 
   <h2 id="sec-uncertainty">uncertainty</h2>
@@ -485,8 +1193,9 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
         <td>
           Uncertainty estimation method:
           <ul style="margin-top:6px; padding-left:18px;">
-            <li><strong>mc_dropout</strong> — Monte Carlo dropout. Runs <code>n_forward_passes</code> stochastic forward passes per validation sample at inference time. Requires <code>dropout &gt; 0</code> in the model config. Supported by all GNN models (SchNet and DimeNet++ use hardcoded dropout = 0.1 in their output heads; CGCNN and D-MPNN use the configurable <code>dropout</code> parameter).</li>
+            <li><strong>mc_dropout</strong> — Monte Carlo dropout. Runs <code>n_forward_passes</code> stochastic forward passes per validation sample at inference time. Requires <code>dropout &gt; 0</code> in the model config. Supported by all GNN models, each of which now exposes a configurable <code>dropout</code> parameter (SchNet applies it in the output head; DimeNet++, SphereNet, and ComENet apply it inside their residual layers; CGCNN and D-MPNN apply it after each block and in the head). Set <code>dropout: 0</code> to disable, in which case MC dropout produces zero-width intervals.</li>
             <li><strong>ensemble</strong> — Each CV fold trains an independent model. After all folds, every fold model predicts the full dataset; the standard deviation across fold predictions is used as the uncertainty estimate. Works with all models. For RF, uses tree-level variance instead.</li>
+            <li><strong>native</strong> — Use the model's own predictive uncertainty (baseline models via <code>run.py</code>). <strong>GPR</strong> returns its posterior standard deviation; <strong>RF</strong> uses the spread across trees; <strong>TabPFN</strong> uses half the width of its 16–84% predicted quantile interval. Any value other than <code>none</code> enables this for these models. XGBoost has no native uncertainty (std = 0).</li>
             <li><strong>none</strong> — No uncertainty. Parity plots show points only, with no error bars.</li>
           </ul>
         </td>
@@ -503,7 +1212,7 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
   </table>
 
   <div class="note">
-    <strong>MC dropout is not supported for RF or XGBoost.</strong> For Random Forest, set <code>method: ensemble</code> to get tree-variance uncertainty. XGBoost uncertainty is not currently implemented — use <code>method: none</code>.
+    <strong>MC dropout is not supported for RF or XGBoost.</strong> For Random Forest, set <code>method: ensemble</code> to get tree-variance uncertainty. XGBoost uncertainty is not currently implemented — use <code>method: none</code>. Note that XGBoost's <code>dropout</code> parameter is a <em>regularizer</em> (it switches the booster to DART, which drops trees during boosting) and is unrelated to uncertainty estimation.
   </div>
 
 
@@ -535,7 +1244,7 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
       </tr>
       <tr>
         <td class="key">weight_decay</td><td class="type">float</td><td class="default">0.0</td>
-        <td>L2 regularisation applied via the Adam optimiser's <code>weight_decay</code> parameter. Useful to set to <code>1e-4</code> for CGCNN and D-MPNN which use dropout.</td>
+        <td>L2 regularisation applied via the Adam optimiser's <code>weight_decay</code> parameter. Useful to set to <code>1e-4</code> (or higher on small datasets) alongside <code>dropout</code>, which all GNN models now support.</td>
       </tr>
       <tr>
         <td class="key">beta_warmup</td><td class="type">int</td><td class="default">50</td>
@@ -628,6 +1337,14 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
         <td class="key">num_interactions</td><td class="type">int</td><td class="default">6</td>
         <td>Number of message-passing interaction blocks. Each block updates atom representations using filtered neighbour messages. More blocks allow the model to aggregate information from a larger effective neighbourhood.</td>
       </tr>
+      <tr>
+        <td class="key">dropout</td><td class="type">float</td><td class="default">0.1</td>
+        <td>Dropout rate applied in the output MLP head. Acts as a regulariser and must be &gt; 0 to enable MC dropout uncertainty estimation. Set to <code>0</code> to disable.</td>
+      </tr>
+      <tr>
+        <td class="key">pool</td><td class="type">str</td><td class="default">add</td>
+        <td>Graph readout aggregation. <code>add</code> sums atom representations (appropriate for extensive properties like Mw or Mn that scale with molecule size). <code>mean</code> averages them (appropriate for intensive properties that are size-independent). Change to <code>mean</code> if predicting properties like comonomer_affinity.</td>
+      </tr>
     </tbody>
   </table>
 
@@ -636,9 +1353,9 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
     <ol>
       <li><strong>Graph construction:</strong> Each <code>.xyz</code> file is converted to a PyG <code>Data</code> object via <code>featurize.xyz_to_data()</code>. Atom features (<code>x</code>, 14-dim) are computed once and cached to <code>data/processed_graphs/</code>. Edge features (<code>edge_attr</code>) are Gaussian basis expansions of distances up to <code>data.cutoff</code>, with <code>data.n_gaussians</code> functions.</li>
       <li><strong>CV loop:</strong> The dataset is split into folds according to <code>split.mode</code>. A fresh model is instantiated and trained independently for each fold.</li>
-      <li><strong>Training (per fold):</strong> Atoms are embedded, interaction blocks are applied, global add pool collapses to a molecule vector, and the MLP head predicts targets. MSE loss with NaN masking is back-propagated via Adam.</li>
+      <li><strong>Training (per fold):</strong> Atoms are embedded, interaction blocks are applied, graph pooling (<code>pool</code>) collapses to a molecule vector, and the MLP head predicts targets. MSE loss with NaN masking is back-propagated via Adam.</li>
       <li><strong>Optimiser:</strong> Adam with the configured <code>lr</code> and <code>weight_decay</code>. A <code>ReduceLROnPlateau</code> scheduler (factor 0.5) halves the learning rate when validation loss stagnates. Early stopping triggers after <code>patience</code> epochs without improvement.</li>
-      <li><strong>Uncertainty (mc_dropout):</strong> The model is kept in training mode at inference and <code>n_forward_passes</code> stochastic forward passes are run per validation sample. Dropout (0.1, hardcoded in the output head) provides the stochasticity. The standard deviation across passes is the predictive uncertainty.</li>
+      <li><strong>Uncertainty (mc_dropout):</strong> The model is kept in training mode at inference and <code>n_forward_passes</code> stochastic forward passes are run per validation sample. The configurable <code>dropout</code> in the output head (default 0.1) provides the stochasticity. The standard deviation across passes is the predictive uncertainty.</li>
       <li><strong>Aggregation:</strong> Out-of-fold predictions are assembled into <code>y_pred.npy</code>. Metrics and calibration statistics are written to <code>metrics.json</code>. Parity and calibration plots are saved to <code>output.dir</code>.</li>
     </ol>
   </div>
@@ -728,6 +1445,10 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
         <td class="key">envelope_exponent</td><td class="type">int</td><td class="default">5</td>
         <td>Polynomial exponent of the smooth cutoff envelope u(d/c). Controls how sharply the Bessel basis decays to zero at the cutoff. The default of 5 matches the original DimeNet++ paper.</td>
       </tr>
+      <tr>
+        <td class="key">dropout</td><td class="type">float</td><td class="default">0.1</td>
+        <td>Dropout rate applied inside the residual layers of every interaction and output block. Acts as a regulariser and must be &gt; 0 to enable MC dropout uncertainty. Set to <code>0</code> to disable.</td>
+      </tr>
     </tbody>
   </table>
 
@@ -742,7 +1463,7 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
       <li><strong>CV loop:</strong> Fresh model per fold, same as SchNet.</li>
       <li><strong>Training (per fold):</strong> For each batch, the Bessel RBF is computed from <code>edge_len</code>, the SBF from <code>edge_len[idx_kj]</code> and <code>cos_angle</code>. The embedding block initialises edge states; each interaction block refines them using angular triplet messages; each output block contributes a partial graph-level prediction. Final prediction = sum of all output block contributions.</li>
       <li><strong>Optimiser:</strong> Adam + <code>ReduceLROnPlateau</code>. Use <code>batch_size: 8</code> due to the larger number of triplets (≈ 30k per molecule at cutoff 5 Å).</li>
-      <li><strong>Uncertainty (mc_dropout):</strong> Dropout 0.1 is hardcoded in each output block's MLP. Same MC dropout procedure as SchNet.</li>
+      <li><strong>Uncertainty (mc_dropout):</strong> The configurable <code>dropout</code> (default 0.1) in the residual layers of each interaction and output block provides the stochasticity. Same MC dropout procedure as SchNet.</li>
       <li><strong>Aggregation and outputs:</strong> Same as SchNet.</li>
     </ol>
   </div>
@@ -805,6 +1526,10 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
         <td class="key">dropout</td><td class="type">float</td><td class="default">0.1</td>
         <td>Dropout rate applied after each CGConv block and in the output MLP head. Must be &gt; 0 to enable MC dropout uncertainty estimation.</td>
       </tr>
+      <tr>
+        <td class="key">pool</td><td class="type">str</td><td class="default">mean</td>
+        <td>Graph readout aggregation. <code>mean</code> (default) averages atom representations — size-independent, appropriate for intensive properties. <code>add</code> sums them — appropriate for extensive properties like Mw/Mn that scale with molecule size.</td>
+      </tr>
     </tbody>
   </table>
 
@@ -813,7 +1538,7 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
     <ol>
       <li><strong>Graph construction:</strong> Same as SchNet. The <code>data.n_gaussians</code> value is automatically passed to CGCNN as <code>edge_feat_dim</code> — do not set this in the model config.</li>
       <li><strong>CV loop:</strong> Fresh model per fold.</li>
-      <li><strong>Training (per fold):</strong> Atom representations are initialised by concatenating learnable type embeddings with hand-crafted features, projected to <code>hidden</code> width. Each CGConv block applies gated convolution using Gaussian-basis edge features, followed by BN, SiLU, and dropout. After all blocks, global mean pool and MLP head produce predictions.</li>
+      <li><strong>Training (per fold):</strong> Atom representations are initialised by concatenating learnable type embeddings with hand-crafted features, projected to <code>hidden</code> width. Each CGConv block applies gated convolution using Gaussian-basis edge features, followed by BN, SiLU, and dropout. After all blocks, graph pooling (<code>pool</code>) and MLP head produce predictions.</li>
       <li><strong>Optimiser:</strong> Adam + <code>ReduceLROnPlateau</code>. Recommended <code>weight_decay: 1e-4</code> alongside dropout.</li>
       <li><strong>Uncertainty (mc_dropout):</strong> The configurable <code>dropout</code> stays active at inference. Higher values give wider uncertainty intervals.</li>
       <li><strong>Aggregation and outputs:</strong> Same as SchNet.</li>
@@ -879,6 +1604,10 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
         <td class="key">dropout</td><td class="type">float</td><td class="default">0.1</td>
         <td>Dropout rate applied after each message update and in the output MLP head. Must be &gt; 0 to enable MC dropout uncertainty.</td>
       </tr>
+      <tr>
+        <td class="key">pool</td><td class="type">str</td><td class="default">mean</td>
+        <td>Graph readout aggregation applied after atom-level aggregation. <code>mean</code> (default) averages atom representations — size-independent. <code>add</code> sums them — appropriate for extensive properties like Mw/Mn.</td>
+      </tr>
     </tbody>
   </table>
 
@@ -887,7 +1616,7 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
     <ol>
       <li><strong>Graph construction:</strong> Same as CGCNN. The dataset also stores <code>rev_idx</code> — the index of the reverse directed edge for each edge — which D-MPNN uses to subtract the back-message at each step.</li>
       <li><strong>CV loop:</strong> Fresh model per fold.</li>
-      <li><strong>Training (per fold):</strong> Edge hidden states are initialised from source-atom + edge features, updated through <code>n_steps</code> directed message-passing rounds with reverse-edge exclusion, aggregated to atom level, then global mean pooled and passed through the MLP head.</li>
+      <li><strong>Training (per fold):</strong> Edge hidden states are initialised from source-atom + edge features, updated through <code>n_steps</code> directed message-passing rounds with reverse-edge exclusion, aggregated to atom level, then graph pooling (<code>pool</code>) and the MLP head produce predictions.</li>
       <li><strong>Optimiser:</strong> Adam + <code>ReduceLROnPlateau</code>, recommended <code>weight_decay: 1e-4</code>.</li>
       <li><strong>Uncertainty (mc_dropout):</strong> The configurable <code>dropout</code> rate affects both training and MC inference.</li>
       <li><strong>Aggregation and outputs:</strong> Same as SchNet.</li>
@@ -896,6 +1625,244 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
 
   <h3>Run command</h3>
   <pre><code>python scripts/run.py configs/mpnn.yaml</code></pre>
+
+
+  <!-- ── SphereNet ── -->
+  <div class="model-header" id="spherenet">
+    <h2>SphereNet</h2>
+    <span class="badge badge-gnn">GNN</span>
+  </div>
+  <p>Extends DimeNet++ by adding explicit <strong>dihedral (torsion) interactions</strong> through 4-atom quads m→k→i→j. Each interaction block uses three types of geometric information: pairwise distances (RBF), bond angles (SBF = RBF ⊗ Legendre), and torsion angles (Fourier cosine basis). Implemented from scratch in <code>src/models/spherenet_model.py</code> — <strong>no <code>torch-cluster</code> required</strong>.</p>
+  <p><strong>Config file:</strong> <code>configs/spherenet.yaml</code> &nbsp;|&nbsp; <strong>Reference:</strong> Liu et al., ICLR 2022 (SphereNet)</p>
+
+  <h3>How it works</h3>
+  <div class="how-it-works">
+    <p>DimeNet++ captures 3-body information (bond angles at triplets k–i–j). SphereNet adds a 4th body by extending each triplet outward: for each edge k→i in a triplet, it finds all further incoming edges m→k (m ≠ i, m ≠ j), forming a quad m–k–i–j. The dihedral angle φ of this quad is the angle between the plane m–k–i and the plane k–i–j, computed from the pre-stored unit edge vectors.</p>
+    <p><strong>Basis functions:</strong></p>
+    <ul>
+      <li><strong>RBF [E, n_radial]:</strong> Bessel radial basis of distances with smooth polynomial envelope (same as DimeNet++).</li>
+      <li><strong>SBF [T, n_radial × n_spherical]:</strong> Spherical Bessel basis — RBF of k→i distance times Legendre polynomials of cos θ_kij (same as DimeNet++).</li>
+      <li><strong>Fourier [Q, n_torsional]:</strong> Cosine series [1, cos φ, cos 2φ, …] of the dihedral angle φ for each quad. Uses cosines only since φ ∈ [0, π] (unsigned dihedral — energy is symmetric under reflection).</li>
+    </ul>
+    <p><strong>Interaction block:</strong> For each edge i→j, messages arrive from two sources: (1) each incoming k→i edge, weighted by SBF; (2) each incoming m→k edge (one step further back), weighted by SBF of the shared triplet times the Fourier torsion gate. Both are aggregated to the i→j edge, then gated by the RBF of d_ij.</p>
+    <p><strong>Graph construction:</strong> In addition to the triplet indices <code>idx_kj</code>/<code>idx_ji</code> (DimeNet++), <code>featurize.compute_torsions()</code> builds quad index arrays <code>idx_t_kj</code> (which triplet each quad extends) and <code>idx_t_mk</code> (the m→k edge index). These are stored in the graph cache.</p>
+    <p><strong>Complexity note:</strong> For highly coordinated metal centres (Zr in metalocenes has up to 8–10 neighbours), the number of quads Q can be considerably larger than the number of triplets T. Use a smaller batch size (8) and consider reducing <code>cutoff</code> if memory is tight.</p>
+  </div>
+
+  <h3>Packages</h3>
+  <table class="param-table">
+    <thead><tr><th>Package</th><th>Status</th><th>Notes</th></tr></thead>
+    <tbody>
+      <tr><td>torch</td><td><span class="req-label req-core">core</span></td><td>All message passing uses <code>scatter_add_</code>; no torch_scatter needed.</td></tr>
+      <tr><td>torch-geometric</td><td><span class="req-label req-core">core</span></td><td>Only <code>CGConv</code> and <code>DataLoader</code> are imported; no radius_graph or torch-cluster.</td></tr>
+      <tr><td>torch-cluster / torch-scatter / torch-sparse</td><td><span class="req-label req-opt">not needed</span></td><td>Custom pure-PyTorch scatter replaces these entirely.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Model Parameters</h3>
+  <table class="param-table">
+    <thead><tr><th>Key</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="key">hidden_channels</td><td class="type">int</td><td class="default">128</td><td>Width of the edge embedding throughout all interaction blocks.</td></tr>
+      <tr><td class="key">num_blocks</td><td class="type">int</td><td class="default">4</td><td>Number of interaction blocks. More blocks = more expressiveness but slower training.</td></tr>
+      <tr><td class="key">int_emb_size</td><td class="type">int</td><td class="default">64</td><td>Intermediate dimension inside the interaction block (low-rank aggregation bottleneck).</td></tr>
+      <tr><td class="key">basis_emb_size</td><td class="type">int</td><td class="default">8</td><td>Low-rank projection size for the SBF and Fourier linear layers.</td></tr>
+      <tr><td class="key">out_emb_channels</td><td class="type">int</td><td class="default">256</td><td>Per-atom output embedding width in the output block MLP.</td></tr>
+      <tr><td class="key">num_spherical</td><td class="type">int</td><td class="default">7</td><td>Number of Legendre polynomial orders in the angle basis (SBF).</td></tr>
+      <tr><td class="key">num_radial</td><td class="type">int</td><td class="default">6</td><td>Number of Bessel radial basis functions.</td></tr>
+      <tr><td class="key">num_torsional</td><td class="type">int</td><td class="default">4</td><td>Number of Fourier cosine terms for the torsion (dihedral) basis. [1, cos φ, cos 2φ, cos 3φ] with default 4.</td></tr>
+      <tr><td class="key">envelope_exponent</td><td class="type">int</td><td class="default">5</td><td>Exponent of the smooth polynomial cutoff envelope (same as DimeNet++).</td></tr>
+      <tr><td class="key">dropout</td><td class="type">float</td><td class="default">0.1</td><td>Dropout rate inside the residual layers of every interaction and output block. Regulariser; must be &gt; 0 to enable MC dropout uncertainty. Set to <code>0</code> to disable.</td></tr>
+      <tr><td class="key">pool</td><td class="type">str</td><td class="default">add</td><td>Graph readout aggregation. <code>add</code> sums per-atom output contributions (appropriate for extensive properties like Mw/Mn). <code>mean</code> averages them (appropriate for intensive properties). Matches DimeNet++ and CoMENet convention.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout">
+    <strong>Cutoff shared with data config.</strong> <code>train.py</code> / <code>run.py</code> always pass <code>data.cutoff</code> to the model. The Bessel basis is parameterised by this cutoff — do not set a separate <code>cutoff</code> in the model section.
+  </div>
+
+  <h3>Workflow</h3>
+  <ul>
+    <li><strong>Graph construction:</strong> Same as DimeNet++, plus <code>featurize.compute_torsions()</code> builds <code>idx_t_kj</code> and <code>idx_t_mk</code>. Requires <code>FEATURIZE_VERSION ≥ 3</code>. Delete <code>data/processed_graphs/</code> if upgrading from an older cache.</li>
+    <li><strong>CV loop / uncertainty / output:</strong> Identical to DimeNet++.</li>
+  </ul>
+
+  <h3>Run command</h3>
+  <pre><code>python scripts/run.py configs/spherenet.yaml</code></pre>
+
+
+  <!-- ── CoMENet ── -->
+  <div class="model-header" id="comenet">
+    <h2>CoMENet</h2>
+    <span class="badge badge-gnn">GNN</span>
+  </div>
+  <p>Captures 4-body geometric information <strong>per triplet</strong> rather than per explicit quad, making it more efficient than SphereNet for dense coordination spheres. For each triplet k→i→j, a <em>twist angle</em> ψ is computed as the signed azimuthal angle of k relative to a canonical reference neighbour k<sub>ref</sub>, measured in the plane perpendicular to the i→j bond. Implemented in <code>src/models/comenet_model.py</code> — <strong>no <code>torch-cluster</code> required</strong>.</p>
+  <p><strong>Config file:</strong> <code>configs/comenet.yaml</code> &nbsp;|&nbsp; <strong>Reference:</strong> Wang et al., NeurIPS 2022 (CoMENet)</p>
+
+  <h3>How it works</h3>
+  <div class="how-it-works">
+    <p>DimeNet++ uses only 3-body information (bond angle θ at triplet k–i–j). SphereNet adds a 4th body by enumerating all quads extending each triplet outward. CoMENet achieves the same completeness more efficiently: instead of iterating over all quads, it assigns each triplet a single <em>twist angle</em> that captures the out-of-plane orientation of k relative to the i→j bond direction.</p>
+    <p><strong>Twist angle ψ computation:</strong></p>
+    <ol>
+      <li>For each outgoing edge i→j, choose a canonical reference triplet r: the triplet with the smallest k-atom index among all triplets (k→i, i→j).</li>
+      <li>For each triplet t sharing the same outgoing edge i→j: project both k and k<sub>ref</sub> onto the plane perpendicular to the i→j unit vector.</li>
+      <li>ψ = atan2( (p<sub>ref</sub> × p<sub>k</sub>) · v<sub>ij</sub>, p<sub>ref</sub> · p<sub>k</sub> ) — a signed angle in (−π, π).</li>
+      <li>For the canonical triplet itself: ψ = 0 by definition.</li>
+    </ol>
+    <p><strong>Fourier basis for ψ:</strong> Since ψ ∈ (−π, π) is signed, the basis uses both sin and cos terms: [1, cos ψ, sin ψ, cos 2ψ, …] truncated to <code>num_torsional</code> terms. This distinguishes left- and right-handed rotations (unlike SphereNet's unsigned cosine-only basis).</p>
+    <p><strong>Interaction block:</strong> For each triplet (k→i, i→j): message = e[k→i] × SBF-gate × Fourier-twist-gate. This is O(T) — one term per triplet — compared to SphereNet's O(T) angle term plus O(Q) quad torsion term.</p>
+    <p><strong>Graph construction:</strong> In addition to triplet indices, <code>featurize.compute_triplet_refs()</code> builds <code>idx_ref_kj</code> [T] — the canonical reference triplet index for each triplet. Requires <code>FEATURIZE_VERSION ≥ 4</code>.</p>
+  </div>
+
+  <h3>Packages</h3>
+  <table class="param-table">
+    <thead><tr><th>Package</th><th>Status</th><th>Notes</th></tr></thead>
+    <tbody>
+      <tr><td>torch</td><td><span class="req-label req-core">core</span></td><td>Uses <code>torch.linalg.cross</code> for plane-normal computation; <code>torch.atan2</code> for signed angle.</td></tr>
+      <tr><td>torch-geometric</td><td><span class="req-label req-core">core</span></td><td>Same minimal usage as SphereNet.</td></tr>
+      <tr><td>torch-cluster / torch-scatter / torch-sparse</td><td><span class="req-label req-opt">not needed</span></td><td>No C++ extensions required.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>Model Parameters</h3>
+  <table class="param-table">
+    <thead><tr><th>Key</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="key">hidden_channels</td><td class="type">int</td><td class="default">128</td><td>Edge embedding width (same role as in DimeNet++ and SphereNet).</td></tr>
+      <tr><td class="key">num_blocks</td><td class="type">int</td><td class="default">4</td><td>Number of interaction blocks.</td></tr>
+      <tr><td class="key">int_emb_size</td><td class="type">int</td><td class="default">64</td><td>Intermediate aggregation bottleneck dimension.</td></tr>
+      <tr><td class="key">basis_emb_size</td><td class="type">int</td><td class="default">8</td><td>Low-rank projection size for SBF and Fourier-twist linear layers.</td></tr>
+      <tr><td class="key">out_emb_channels</td><td class="type">int</td><td class="default">256</td><td>Per-atom output embedding width.</td></tr>
+      <tr><td class="key">num_spherical</td><td class="type">int</td><td class="default">7</td><td>Legendre polynomial orders for the angle basis.</td></tr>
+      <tr><td class="key">num_radial</td><td class="type">int</td><td class="default">6</td><td>Bessel radial basis functions.</td></tr>
+      <tr><td class="key">num_torsional</td><td class="type">int</td><td class="default">4</td><td>Fourier terms for the signed twist angle ψ. Must be even; uses n/2 cosine + n/2 sine terms (e.g., 4 → [1, cos ψ, sin ψ, cos 2ψ]).</td></tr>
+      <tr><td class="key">envelope_exponent</td><td class="type">int</td><td class="default">5</td><td>Smooth cutoff envelope polynomial exponent.</td></tr>
+      <tr><td class="key">dropout</td><td class="type">float</td><td class="default">0.1</td><td>Dropout rate inside the residual layers of every interaction and output block. Regulariser; must be &gt; 0 to enable MC dropout uncertainty. Set to <code>0</code> to disable.</td></tr>
+    </tbody>
+  </table>
+
+  <div class="callout">
+    <strong>CoMENet vs SphereNet:</strong> CoMENet is faster per step on dense graphs (O(T) vs O(T)+O(Q) torsion terms) and uses a signed twist angle that distinguishes left/right geometry. SphereNet aggregates messages from more atoms per edge, which may give higher expressiveness when Q ≫ T. In practice, differences in accuracy depend on the dataset.
+  </div>
+
+  <h3>Workflow</h3>
+  <ul>
+    <li><strong>Graph construction:</strong> Same as SphereNet, plus <code>featurize.compute_triplet_refs()</code> builds <code>idx_ref_kj</code>. Requires <code>FEATURIZE_VERSION ≥ 4</code>. Delete <code>data/processed_graphs/</code> before first run if upgrading from version-3 caches.</li>
+    <li><strong>CV loop / uncertainty / output:</strong> Identical to DimeNet++.</li>
+  </ul>
+
+  <h3>Run command</h3>
+  <pre><code>python scripts/run.py configs/comenet.yaml</code></pre>
+
+
+  <!-- ════════════════════ MODEL SELECTION ════════════════════ -->
+
+  <h2 id="sec-model-comparison">Choosing a Model</h2>
+  <p>All six GNN models can predict catalyst properties from 3D xyz structures, but they differ in what geometric information they use during message passing and how richly they represent each atom. These differences matter most when the property being predicted is sensitive to the local geometry around the metal centre (e.g. ΔΔG, comonomer selectivity) rather than just the overall molecular composition.</p>
+
+  <!-- ── Metal identity ── -->
+  <h3 id="sec-metal-identity">How models encode metal identity</h3>
+  <p>Every GNN model receives the atomic number <code>Z</code> of each atom and maps it through a learnable embedding table (<code>nn.Embedding(119, hidden)</code>). This gives each element — Ti, Zr, Ni, Pd, … — its own independently learned representation vector, so different metals are always distinguishable at the input level.</p>
+  <p><strong>CGCNN and D-MPNN additionally use 14-dimensional hand-crafted atom features</strong> (<code>data.x</code>, computed in <code>featurize.py</code>). These features directly encode chemical properties of each element:</p>
+
+  <table class="param-table">
+    <thead><tr><th>Feature group</th><th>Dims</th><th>What it encodes for transition metals</th></tr></thead>
+    <tbody>
+      <tr>
+        <td>Period one-hot</td><td>7</td>
+        <td>Row of the periodic table. Directly distinguishes Ti (period 4), Zr (period 5), Hf (period 6), and rare-earth metals (period 6–7).</td>
+      </tr>
+      <tr>
+        <td>Block one-hot (S / P / D / F)</td><td>4</td>
+        <td>All transition metals are D-block, so this is identical across TMs. Distinguishes TMs from main-group ligand atoms (C, N, O → S or P block).</td>
+      </tr>
+      <tr>
+        <td>Electronegativity (scaled)</td><td>1</td>
+        <td>Varies substantially: Ti 1.54, Zr 1.33, Ni 1.91, Pd 2.20. Correlates with metal–ligand bond polarity and Lewis acidity.</td>
+      </tr>
+      <tr>
+        <td>Covalent radius (scaled)</td><td>1</td>
+        <td>Encodes the size of the metal centre: Ti 1.60 Å, Zr 1.75 Å, Pd 1.39 Å. Strongly influences first-shell bond lengths and steric crowding.</td>
+      </tr>
+      <tr>
+        <td>Log atomic mass (scaled)</td><td>1</td>
+        <td>Ti 47.9, Zr 91.2, Pd 106.4 — a rough proxy for the mass of the metal centre, useful for distinguishing 3d from 4d/5d metals.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="note">
+    SchNet, DimeNet++, SphereNet, and CoMENet rely <em>only</em> on the learned embedding for atomic identity — not on the hand-crafted features. If the dataset is small (N ≤ 200) and contains only 2–3 metal types, the embedding for each metal may be underdetermined. Adding computed properties such as HOMO/LUMO energies or d-electron count via <a href="#sec-features"><code>data.features</code></a> directly injects electronic information that these embeddings would otherwise need to infer from limited data.
+  </div>
+
+  <!-- ── Coordination geometry ── -->
+  <h3 id="sec-coordination-geometry">How models capture coordination geometry</h3>
+  <p>For transition-metal catalysts, reactivity is often determined by the geometry of the coordination sphere: whether ligands are in axial or equatorial positions, whether the metal centre is octahedral or square-pyramidal, and how ligand twist angles shift electron density. Models differ substantially in their ability to represent these features:</p>
+
+  <table class="param-table">
+    <thead><tr><th>Model</th><th>Geometric information used</th><th>Can distinguish octahedral from tetrahedral?</th><th>Captures ligand twist / dihedral?</th></tr></thead>
+    <tbody>
+      <tr>
+        <td><strong>SchNet</strong></td>
+        <td>Pairwise distances only</td>
+        <td>Weakly — only through different bond lengths; identical distances can arise from different geometries</td>
+        <td>No</td>
+      </tr>
+      <tr>
+        <td><strong>CGCNN</strong></td>
+        <td>Pairwise distances only</td>
+        <td>Same limitation as SchNet</td>
+        <td>No</td>
+      </tr>
+      <tr>
+        <td><strong>D-MPNN</strong></td>
+        <td>Pairwise distances only</td>
+        <td>Same limitation as SchNet</td>
+        <td>No</td>
+      </tr>
+      <tr style="background:#ebf8ff;">
+        <td><strong>DimeNet++</strong></td>
+        <td>Distances + <strong>bond angles θ</strong></td>
+        <td>Yes — bond angles directly encode coordination geometry at each atom triplet k–i–j</td>
+        <td>No</td>
+      </tr>
+      <tr style="background:#ebf8ff;">
+        <td><strong>SphereNet</strong></td>
+        <td>Distances + angles + <strong>dihedral angle φ</strong> (4-atom quads)</td>
+        <td>Yes</td>
+        <td>Yes — explicit 4-body torsion for every quad m–k–i–j</td>
+      </tr>
+      <tr style="background:#ebf8ff;">
+        <td><strong>CoMENet</strong></td>
+        <td>Distances + angles + <strong>twist angle ψ</strong> (per triplet, relative to a canonical reference)</td>
+        <td>Yes</td>
+        <td>Yes — signed twist angle distinguishes left- and right-handed rotations</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="how-it-works">
+    <p><strong>Why angular information matters for metal catalysts.</strong>
+    Consider a Zr metallocene catalyst: the Cp–Zr–Cp angle and the Zr–Cl bond length together define the electrophilic pocket that controls polymer chain growth and comonomer insertion. Two structures can have identical pairwise distances (e.g. the same Zr–C bond length) but completely different angles and therefore completely different reactivities. Distance-only models (SchNet, CGCNN, D-MPNN) cannot distinguish these geometries; angle-aware models (DimeNet++, SphereNet, CoMENet) can.</p>
+    <p><strong>Recommendation for metal-catalyst datasets:</strong></p>
+    <ul>
+      <li>Properties driven by <strong>coordination geometry</strong> (ΔΔG, insertion barriers, regioselectivity): use DimeNet++, SphereNet, or CoMENet.</li>
+      <li>Properties driven mainly by <strong>metal identity and ligand composition</strong> (Mw trends, broad selectivity): SchNet, CGCNN, or D-MPNN are faster and often competitive.</li>
+      <li><strong>Small datasets (N ≤ 100)</strong>: supplement any model with computed scalar features (<code>data.features</code>: HOMO, LUMO, binding energy) to inject electronic information the GNN cannot learn from geometry alone.</li>
+    </ul>
+  </div>
+
+  <h3>Quick model selection guide</h3>
+  <table class="param-table">
+    <thead><tr><th>Situation</th><th>Recommended model(s)</th><th>Reason</th></tr></thead>
+    <tbody>
+      <tr><td>Property depends on coordination geometry (ΔΔG, insertion barrier)</td><td>DimeNet++, SphereNet, CoMENet</td><td>Angular basis captures bond-angle differences around the metal centre</td></tr>
+      <tr><td>Multiple metal types in dataset, small N</td><td>Any + <code>data.features</code> (HOMO/LUMO)</td><td>Scalar electronic features reduce learning burden on the embedding</td></tr>
+      <tr><td>Dense coordination sphere (many neighbours per metal)</td><td>CoMENet &gt; SphereNet</td><td>CoMENet is O(T) vs SphereNet O(T)+O(Q); faster on highly connected graphs</td></tr>
+      <tr><td>Quick baseline / ablation</td><td>SchNet, CGCNN</td><td>Simpler, fast to train; useful as a lower bound</td></tr>
+      <tr><td>No GPU / minimal dependencies</td><td>RF or XGBoost (SOAP)</td><td>No PyTorch needed; competitive on small datasets with good SOAP parameters</td></tr>
+    </tbody>
+  </table>
 
 
   <!-- ════════════════════ BASELINE MODELS ════════════════════ -->
@@ -983,6 +1950,7 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
     <p><strong>Tree construction:</strong> Each tree is built greedily using approximate split finding with a weighted quantile sketch, which is efficient even for high-dimensional SOAP features.</p>
     <p><strong>Stochasticity:</strong> <code>subsample</code> (row subsampling) and <code>colsample_bytree</code> (column subsampling) introduce randomness similar to RF's bagging and feature sampling. This prevents overfitting and reduces tree correlation.</p>
     <p><strong>Learning rate shrinkage:</strong> Each tree's contribution is scaled by <code>learning_rate</code> before adding to the ensemble. Smaller rates require more rounds but generalise better.</p>
+    <p><strong>Tree dropout (DART):</strong> Setting <code>dropout &gt; 0</code> switches the booster from <code>gbtree</code> to <strong>DART</strong> (Rashmi &amp; Gilad-Bachrach, 2015), the gradient-boosting analog of neural-network dropout. Before adding each new tree, a random fraction (<code>rate_drop</code>) of the existing trees is muted, which prevents the later trees from over-specialising on a few early ones. This is purely a regulariser and does not provide uncertainty estimates.</p>
     <p><strong>Uncertainty:</strong> Not natively supported. XGBoost does not provide per-tree variance estimates like RF, and MC dropout does not apply. Set <code>method: none</code>.</p>
     <p><strong>Multi-task:</strong> Same as RF — one <code>XGBRegressor</code> per target, NaN samples excluded per target.</p>
   </div>
@@ -1022,6 +1990,10 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
         <td class="key">colsample_bytree</td><td class="type">float</td><td class="default">0.8</td>
         <td>Fraction of SOAP descriptor features randomly sampled for each tree (column subsampling). Reduces correlation between consecutive trees.</td>
       </tr>
+      <tr>
+        <td class="key">dropout</td><td class="type">float</td><td class="default">0.0</td>
+        <td>Tree-dropout rate. Any value &gt; 0 switches the booster to <strong>DART</strong> (Dropout Additive Regression Trees) and is passed as DART's <code>rate_drop</code> — the fraction of existing trees randomly dropped before adding each new tree. A regulariser only; unrelated to uncertainty. <code>0.0</code> keeps the standard <code>gbtree</code> booster. The keys <code>rate_drop</code> and <code>skip_drop</code> may also be set directly.</td>
+      </tr>
     </tbody>
   </table>
 
@@ -1040,9 +2012,91 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
   <pre><code>python scripts/run.py configs/xgboost.yaml</code></pre>
 
 
+  <!-- ── GPR ── -->
+  <div class="model-header" id="gpr">
+    <h2>Gaussian Process Regression</h2>
+    <span class="badge badge-base">Baseline</span>
+  </div>
+  <p>Scikit-learn <code>GaussianProcessRegressor</code> on a structural descriptor (SOAP or pretrained MACE) plus optional feature columns. One model per target. <strong>Usually the strongest model for small datasets (N ≤ 200)</strong> and it returns a calibrated predictive uncertainty for free.</p>
+  <p><strong>Config file:</strong> <code>configs/gpr.yaml</code></p>
+
+  <h3>How it works</h3>
+  <div class="how-it-works">
+    <p>A Gaussian Process places a prior over functions and conditions it on the training data, yielding a full posterior distribution — a mean prediction <em>and</em> a variance — at every query point. It is non-parametric: predictions are a weighted combination of training labels, where the weights come from a kernel measuring similarity in descriptor space. This makes GPR exceptionally data-efficient, which is exactly what the small-N catalyst regime needs.</p>
+    <p><strong>Kernel:</strong> a constant-scaled <strong>Matérn</strong> kernel (smoothness <code>nu</code>) plus a <strong>WhiteKernel</strong> noise term. The Matérn kernel captures smooth structure–property relationships; the white noise term absorbs measurement/DFT scatter and keeps the fit numerically stable. Hyperparameters (length scale, signal variance, noise) are optimised by marginal-likelihood maximisation with <code>n_restarts</code> random restarts.</p>
+    <p><strong>Uncertainty:</strong> native. <code>predict_with_std()</code> returns the posterior standard deviation directly — no ensembling needed. Set <code>uncertainty.method</code> to anything but <code>none</code> to record it; it feeds the calibration plots.</p>
+    <p><strong>Dimensionality:</strong> SOAP descriptors are thousands of dimensions, which dilutes kernel distances. Set <code>model.pca_components</code> (e.g. 32) to reduce them; PCA is fit inside <code>.fit()</code>, i.e. per CV fold, so there is no split leakage.</p>
+  </div>
+
+  <h3>Model Parameters</h3>
+  <table class="param-table">
+    <thead><tr><th>Key</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="key">nu</td><td class="type">float</td><td class="default">2.5</td>
+        <td>Matérn kernel smoothness. Common values: <code>0.5</code> (rough, exponential), <code>1.5</code>, <code>2.5</code> (smooth). Higher = smoother assumed function.</td>
+      </tr>
+      <tr>
+        <td class="key">noise_level</td><td class="type">float</td><td class="default">1e-2</td>
+        <td>Initial WhiteKernel noise variance (optimised during fit). Raise if the fit is unstable or the data are noisy.</td>
+      </tr>
+      <tr>
+        <td class="key">n_restarts</td><td class="type">int</td><td class="default">3</td>
+        <td>Random restarts for the kernel hyperparameter optimiser. More restarts reduce the chance of a poor local optimum, at linear cost.</td>
+      </tr>
+      <tr>
+        <td class="key">pca_components</td><td class="type">int / null</td><td class="default">null</td>
+        <td>Reduce the standardised descriptor to this many PCA components before fitting (fit per fold). Strongly recommended for SOAP. <code>null</code> disables PCA.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Run command</h3>
+  <pre><code>python scripts/run.py configs/gpr.yaml</code></pre>
+
+
+  <!-- ── TabPFN ── -->
+  <div class="model-header" id="tabpfn">
+    <h2>TabPFN</h2>
+    <span class="badge badge-base">Baseline</span>
+  </div>
+  <p>A pretrained transformer that performs regression on tabular data <em>in-context</em> — no per-dataset training. Built specifically for small tables (N &lt; 1000), which makes it a natural fit for catalyst screening. One model per target.</p>
+  <p><strong>Config file:</strong> <code>configs/tabpfn.yaml</code></p>
+
+  <div class="note">
+    Requires <code>pip install tabpfn</code>. On first use it downloads a model checkpoint to <code>~/.cache/tabpfn/</code> (see the offline note in the GNN + TabPFN section).
+  </div>
+
+  <h3>How it works</h3>
+  <div class="how-it-works">
+    <p>TabPFN is a Prior-data Fitted Network: a transformer pretrained on millions of synthetic tabular regression tasks. At inference it takes the entire training set as <em>context</em> and predicts the query rows in a single forward pass — the "fit" is just loading the context, so there is no gradient descent on your data. This is why it excels at small N where iterative learners overfit.</p>
+    <p><strong>Input:</strong> the standardised (and optionally PCA-reduced) descriptor table — SOAP or pretrained MACE embeddings, plus any feature columns. TabPFN is purely tabular; all structural information must already be encoded in the descriptor. Keep the table reasonably narrow (<code>pca_components</code> ≈ 32) since TabPFN is designed for modest feature counts.</p>
+    <p><strong>Uncertainty:</strong> native, via predicted quantiles. <code>predict_with_std()</code> uses half the width of the 16–84% quantile interval as the per-sample std.</p>
+    <p><strong>Relation to the GNN + TabPFN scripts:</strong> those train (or meta-train) a GNN encoder to feed TabPFN — which needs a lot of data for the encoder. This baseline skips the from-scratch encoder entirely and gives TabPFN a fixed descriptor, which is the right choice at small N. To still get a learned structural representation, set <code>data.descriptor: pretrained</code> (a frozen MACE GNN) rather than training one.</p>
+  </div>
+
+  <h3>Model Parameters</h3>
+  <table class="param-table">
+    <thead><tr><th>Key</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="key">device</td><td class="type">str</td><td class="default">cpu</td>
+        <td><code>cpu</code> or <code>cuda</code>. TabPFN is substantially faster on GPU.</td>
+      </tr>
+      <tr>
+        <td class="key">pca_components</td><td class="type">int / null</td><td class="default">null</td>
+        <td>Reduce the descriptor to this many PCA components before the table is handed to TabPFN (fit per fold). Recommended for wide descriptors — TabPFN works best below ~100 features.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Run command</h3>
+  <pre><code>python scripts/run.py configs/tabpfn.yaml</code></pre>
+
+
   <!-- ── SOAP ── -->
   <h2 id="sec-soap">soap</h2>
-  <p>Parameters for the DScribe SOAP (Smooth Overlap of Atomic Positions) descriptor, used by RF and XGBoost as molecular fingerprints. Applies only to baseline models.</p>
+  <p>Parameters for the DScribe SOAP (Smooth Overlap of Atomic Positions) descriptor, used by the baseline models (RF, XGBoost, GPR, TabPFN) as molecular fingerprints. Applies only to baseline models, and only when <code>data.descriptor: soap</code> (the default; the alternative is <code>pretrained</code> MACE embeddings — see <a href="#sec-descriptor">data.descriptor</a>).</p>
 
   <table class="param-table">
     <thead><tr><th>Key</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
@@ -1050,6 +2104,16 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
       <tr>
         <td class="key">rcut</td><td class="type">float</td><td class="default">6.0</td>
         <td>Radial cutoff in Ångströms. Atoms beyond this distance from a given centre are excluded from that centre's SOAP descriptor. Should match or be close to <code>data.cutoff</code> in GNN configs for comparability.</td>
+      </tr>
+      <tr style="background:#faf5ff;">
+        <td class="key">center</td><td class="type">str</td><td class="default">all</td>
+        <td>
+          Which atoms the per-structure descriptor is averaged over:
+          <ul style="margin-top:6px; padding-left:18px;">
+            <li><strong>all</strong> — average over every atom (whole-complex fingerprint).</li>
+            <li><strong>metal</strong> — average only over metal atoms (d-block + lanthanides). <strong>Recommended for organometallic catalysts:</strong> whole-complex averaging dilutes the catalytically relevant metal environment with dozens of ligand-backbone atoms. Structures with no metal atom fall back to the all-atom average (reported).</li>
+          </ul>
+        </td>
       </tr>
       <tr>
         <td class="key">nmax</td><td class="type">int</td><td class="default">8</td>
@@ -1071,19 +2135,326 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
   </table>
 
 
+  <!-- ── pretrained (MACE) ── -->
+  <h2 id="sec-pretrained">pretrained</h2>
+  <p>Parameters for the frozen pretrained-MACE structure encoder, used by the baseline models when <code>data.descriptor: pretrained</code>. An alternative to SOAP: instead of a hand-designed fingerprint, each structure is embedded by a graph neural network pretrained on millions of DFT calculations, then a small-data model (GPR/TabPFN/RF) is fit on those embeddings. This is the sample-efficient way to bring a learned 3D representation to N ≤ 200 — the from-scratch GNN models cannot learn one from so few labels.</p>
+
+  <div class="note">
+    Requires <code>pip install mace-torch</code>. The model weights download automatically on first use and cache locally; on an offline machine, download the <code>.model</code> file on a connected machine and pass its path as <code>model</code>. For transition-metal catalysts use <strong>mace_mp</strong> (full periodic table), not <code>mace_off</code> (organic-focused).
+  </div>
+
+  <h3>What MACE returns</h3>
+  <div class="how-it-works">
+    <p>MACE is used here as a <strong>featurizer, not a predictor</strong>. It produces a numerical fingerprint of each structure; predicting the property (M<sub>w</sub>, x<sub>H</sub>, …) is the job of the GPR/TabPFN/RF model fitted on top of those fingerprints. Depending on what you call, MACE returns one of two different things:</p>
+    <ul style="margin-top:6px; padding-left:18px;">
+      <li><strong>Native force-field output (not used here).</strong> As an interatomic potential, MACE returns a system <em>energy</em> (scalar), per-atom <em>forces</em> (<code>[n_atoms, 3]</code>), and stress. This pipeline never requests these.</li>
+      <li><strong>Per-atom descriptors (what the pipeline extracts).</strong> <code>src/data/pretrained_embed.py</code> calls <code>calc.get_descriptors(atoms, invariants_only=True)</code>, which returns MACE's internal learned features — one vector per atom, each encoding that atom's local chemical environment (bonding, coordination, element identity as MACE represents it). <code>invariants_only=True</code> keeps the rotation-invariant part, so a rotated molecule yields identical values. The per-atom width <code>d</code> is a few hundred and is fixed by the MACE model size, independent of molecule size.</li>
+    </ul>
+    <p>Those per-atom vectors are then <strong>pooled into one vector per structure</strong> (per <code>pool</code>) and stacked over all structures — the matrix handed to the regressor:</p>
+    <pre><code>MACE per-atom features   [n_atoms, d]
+        │  pool: mean over all atoms, and/or mean over metal atoms
+        ▼
+per-structure embedding  [D]          # D = d for pool=mean/metal, 2·d for mean+metal
+        │  stack over N structures
+        ▼
+X  [N_structures, D]                  # input to GPR / TabPFN / RF</code></pre>
+    <p>So <code>compute_pretrained_embeddings()</code> returns an <code>[N, D]</code> float32 matrix — one fixed-length row per catalyst, slotting into exactly the place SOAP would. Molecules with different atom counts still give the same output width <code>D</code>, because pooling collapses the atom dimension.</p>
+  </div>
+
+  <h3>Parameters</h3>
+  <table class="param-table">
+    <thead><tr><th>Key</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="key">model</td><td class="type">str</td><td class="default">mace_off</td>
+        <td>Which pretrained encoder: <code>mace_mp</code> (MACE-MP-0, Materials Project, 89 elements — recommended for organometallics), <code>mace_off</code> (MACE-OFF23, organic/organometallic; academic-only licence), or a path to a local <code>.model</code> checkpoint (for offline machines).</td>
+      </tr>
+      <tr>
+        <td class="key">pool</td><td class="type">str</td><td class="default">mean+metal</td>
+        <td>How per-atom embeddings are pooled into one per-structure vector: <code>mean</code> (average over all atoms), <code>metal</code> (average over metal atoms only), or <code>mean+metal</code> (both concatenated — keeps the global fingerprint and an undiluted view of the catalytic centre). Structures with no metal atom fall back to the all-atom average for the metal slot.</td>
+      </tr>
+      <tr>
+        <td class="key">device</td><td class="type">str</td><td class="default">cpu</td>
+        <td><code>cpu</code> or <code>cuda</code>. Embedding many structures is faster on GPU.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>What <code>pool: mean+metal</code> is for</h3>
+  <div class="how-it-works">
+    <p>MACE gives a per-atom embedding <code>[n_atoms, d]</code>; <code>pool</code> decides how that collapses to one row per structure. The three options carry different information:</p>
+    <table class="param-table">
+      <thead><tr><th><code>pool</code></th><th>Averages over</th><th>Captures</th><th>Width</th></tr></thead>
+      <tbody>
+        <tr><td class="key">mean</td><td>all atoms</td><td>global fingerprint of the whole complex</td><td><code>d</code></td></tr>
+        <tr><td class="key">metal</td><td>metal atom(s) only</td><td>the catalytic centre's local environment</td><td><code>d</code></td></tr>
+        <tr style="background:#faf5ff;"><td class="key">mean+metal</td><td>both, concatenated</td><td>whole complex <em>and</em> centre, side by side</td><td><code>2·d</code></td></tr>
+      </tbody>
+    </table>
+    <p>The two views are complementary, and which one matters depends on the target. <code>mean</code> alone <strong>dilutes the metal</strong> — in a ~50-atom complex the metal is one atom (~2% of the average), so its signal is swamped by ligand-backbone atoms — but it does encode overall ligand bulk and whole-complex electronics. <code>metal</code> alone zooms in on where catalysis happens but discards the rest of the molecule. <code>mean+metal</code> hands the downstream model <strong>both</strong> and lets it learn the weighting, which is why it is the default. The cost is a wider descriptor (<code>2·d</code>), so pair it with <code>model.pca_components</code> to trim back down. This is the learned-embedding analogue of SOAP's <code>center: metal</code> — except <code>center: metal</code> <em>replaces</em> the global view, whereas <code>mean+metal</code> <em>keeps both</em>.</p>
+  </div>
+
+  <div class="warning">
+    <strong>Which models can use <code>pool</code> / <code>mean+metal</code>?</strong> Only the <strong>baseline models</strong> — <code>rf</code>, <code>xgboost</code>, <code>gpr</code>, <code>tabpfn</code> — because they consume a fixed descriptor matrix. Set <code>data.descriptor: pretrained</code> and any of them picks up the pooled MACE embedding.
+    <ul style="margin-top:6px; padding-left:18px;">
+      <li><strong>GNN models (SchNet, DimeNet++, CGCNN, D-MPNN, CoMENet, SphereNet) cannot.</strong> They build their own graph from the <code>.xyz</code> and learn their representation internally via message passing — there is no "pooled MACE embedding" step in their pipeline, so <code>data.descriptor</code> and the whole <code>pretrained</code> section are ignored for them. To give a GNN external scalars, use <code>data.features</code> (mid-fusion) instead.</li>
+      <li><strong>Do not confuse this with a GNN's own <code>model.pool</code>.</strong> GNN configs have a separate <code>pool: add|mean|max</code> that pools <em>their own learned node features</em> into a graph vector — unrelated to MACE's <code>mean+metal</code>, which pools a <em>frozen external encoder's</em> atom features.</li>
+    </ul>
+  </div>
+
+
+  <!-- ════════════════════ MACE FEATURE SCRIPT ════════════════════ -->
+  <h2 id="sec-mace-features">Precomputing MACE features (<code>generate_mace_features.py</code>)</h2>
+  <p><strong>Script:</strong> <code>scripts/generate_mace_features.py</code></p>
+  <p>Computes one frozen-MACE fingerprint per structure and writes them as <code>mace_000 … mace_NNN</code> columns into a CSV keyed by <code>catalyst_id</code>. Because MACE is trained on millions of DFT energies/forces, its embedding implicitly encodes the local electronic environment — so this is a <strong>QM-free stand-in for computed electronic descriptors</strong> (HOMO/LUMO, partial charges, …), requiring no per-molecule SCF calculation.</p>
+
+  <div class="note">
+    <strong>When to use this vs. <code>data.descriptor: pretrained</code>.</strong> The baseline models can compute MACE embeddings on the fly (<code>data.descriptor: pretrained</code>) — for those you do <em>not</em> need this script. Use this script to <strong>materialise the embedding as CSV columns</strong>, which is the only way to feed a MACE fingerprint into a <em>trainable GNN</em>: list the generated columns in <code>data.features</code> and they are fused into the GNN before its output head (mid-fusion — "GNN + MACE", <strong>option 2</strong>, worthwhile once N is large enough to train a GNN). The same columns also work for the baselines.
+  </div>
+
+  <div class="warning">
+    Requires <code>pip install mace-torch</code>. For transition-metal catalysts use <code>--model mace_mp</code> (full periodic table), not <code>mace_off</code>. On an offline machine, pass a local <code>.model</code> path as <code>--model</code> (see the <a href="#sec-pretrained">pretrained</a> section).
+  </div>
+
+  <h3>What it produces</h3>
+  <ul style="padding-left:18px;">
+    <li><strong>The output CSV</strong> (<code>--output</code>) — the original properties CSV (if <code>--properties</code> was given) with the <code>mace_*</code> feature columns appended; rows without a matching <code>.xyz</code> get NaN. Without <code>--properties</code>, just <code>catalyst_id</code> + features.</li>
+    <li><strong>A saved transform</strong> <code>&lt;output_stem&gt;_mace_transform.joblib</code> — records the MACE model, pooling, prefix, and fitted PCA. Pass it back via <code>--transform</code> to featurise <em>new</em> structures identically at inference (it re-applies the fitted PCA rather than refitting).</li>
+  </ul>
+
+  <h3>CLI reference</h3>
+  <table class="param-table">
+    <thead><tr><th>Flag</th><th>Type</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="key">--xyz-dir</td><td class="type">str</td><td class="default">required</td>
+        <td>Directory of <code>&lt;catalyst_id&gt;.xyz</code> files.</td>
+      </tr>
+      <tr>
+        <td class="key">--properties</td><td class="type">str</td><td class="default">—</td>
+        <td>Existing CSV to merge features into (keeps its columns, e.g. targets). Feature order follows this CSV's <code>catalyst_id</code> column, intersected with the available <code>.xyz</code> files. Omit to write <code>catalyst_id</code> + features only.</td>
+      </tr>
+      <tr>
+        <td class="key">--output</td><td class="type">str</td><td class="default">required</td>
+        <td>Output CSV path. The transform <code>.joblib</code> is written alongside it.</td>
+      </tr>
+      <tr>
+        <td class="key">--model</td><td class="type">str</td><td class="default">mace_mp</td>
+        <td><code>mace_mp</code> | <code>mace_off</code> | path to a local <code>.model</code> checkpoint.</td>
+      </tr>
+      <tr>
+        <td class="key">--pool</td><td class="type">str</td><td class="default">mean+metal</td>
+        <td>Per-atom pooling: <code>mean</code> | <code>metal</code> | <code>mean+metal</code> (see the <a href="#sec-pretrained">pretrained</a> section).</td>
+      </tr>
+      <tr>
+        <td class="key">--pca</td><td class="type">int</td><td class="default">32</td>
+        <td>Reduce the embedding to this many PCA components before writing (keeps <code>data.features</code> compact — a raw <code>mean+metal</code> embedding is hundreds of columns). <code>0</code> disables PCA and keeps the full embedding. PCA is fit on all provided structures, matching how the GNN path z-scores global input features on full-dataset statistics; for a held-out set, reuse the saved transform via <code>--transform</code> rather than refitting.</td>
+      </tr>
+      <tr>
+        <td class="key">--prefix</td><td class="type">str</td><td class="default">mace_</td>
+        <td>Feature column name prefix.</td>
+      </tr>
+      <tr>
+        <td class="key">--transform</td><td class="type">str</td><td class="default">—</td>
+        <td>Load a previously saved <code>*_mace_transform.joblib</code> and <strong>apply</strong> it (inference on new structures) instead of fitting. Overrides <code>--model</code>/<code>--pool</code>/<code>--pca</code> with the saved values.</td>
+      </tr>
+      <tr>
+        <td class="key">--device</td><td class="type">str</td><td class="default">cpu</td>
+        <td><code>cpu</code> | <code>cuda</code>. Embedding many structures is faster on GPU.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h3>Workflow</h3>
+  <pre><code># 1. Fit on the training structures → feature CSV + saved transform
+python scripts/generate_mace_features.py \
+    --xyz-dir data/xyz --properties data/properties.csv \
+    --output data/properties_mace.csv --model mace_mp --pool mean+metal --pca 32
+
+# 2. Train a GNN that fuses the MACE fingerprint (list the mace_* columns):
+#    data:
+#      properties_csv: data/properties_mace.csv
+#      features: [mace_000, mace_001, …, mace_031]
+python scripts/run.py configs/schnet.yaml
+
+# 3. Inference on new structures — reuse the SAME transform for consistency
+python scripts/generate_mace_features.py --xyz-dir data/new_xyz \
+    --output data/new_mace.csv \
+    --transform data/properties_mace_mace_transform.joblib</code></pre>
+
+  <div class="note">
+    The script prints a ready-to-paste <code>data.features</code> snippet listing the generated column names after it runs.
+  </div>
+
+
+  <!-- ════════════════════ DIAGNOSE ════════════════════ -->
+  <h2 id="diagnose">Model Diagnostics (<code>diagnose.py</code>)</h2>
+  <p><strong>Script:</strong> <code>scripts/diagnose.py</code></p>
+  <p>When a model returns a low CV R², the cause is almost always one of four things — and each requires a <em>different</em> fix. <code>diagnose.py</code> measures the inputs to that decision without training anything, so it runs in seconds and is safe to run on any machine that has the dataset.</p>
+
+  <div class="note">
+    <strong>Run this before tuning hyperparameters.</strong> HPO on a dataset with a skewed target or triplet-starved graphs will optimise the wrong thing. Diagnosis first, then HPO.
+  </div>
+
+  <h3 id="diagnose-sections">Three diagnostic sections</h3>
+
+  <h4>A — Graph / triplet statistics</h4>
+  <p>Builds the graph dataset (using the cache if available) and reports per-molecule atom counts, edge counts, neighbour density, triplet counts, and torsion-quad counts.</p>
+  <p><strong>Why triplets matter:</strong> SchNet and CGCNN need only edges (atom pairs). DimeNet++, SphereNet, and CoMENet need <em>triplets</em> — angle-sharing atom triples k→i→j. If graphs are sparse, the angular models have nothing to learn from and will trail the distance-only models regardless of training time or capacity. A cutoff that is too small is the most common cause.</p>
+  <table class="param-table">
+    <thead><tr><th>Metric</th><th>What to look for</th><th>Fix if flagged</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="key">Molecules with ZERO triplets</td>
+        <td>Any molecule with no triplets cannot be described by angular models at all.</td>
+        <td>Raise <code>data.cutoff</code> (e.g. 5.0 → 6.0 Å), delete <code>data/processed_graphs/</code>, retrain.</td>
+      </tr>
+      <tr>
+        <td class="key">triplets / atom (median)</td>
+        <td>Rule of thumb: &lt; 5 is very low; &lt; 20 is marginal. Angular models benefit most when the coordination sphere is dense.</td>
+        <td>Raise cutoff. Torsion-heavy models (SphereNet) need more than angle-only ones (DimeNet++).</td>
+      </tr>
+      <tr>
+        <td class="key">avg neighbours / atom</td>
+        <td>Median &lt; 2 means the graph is nearly disconnected — even SchNet will struggle.</td>
+        <td>Raise cutoff.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="callout">
+    <strong>Cache invalidation.</strong> The graph cache in <code>data/processed_graphs/</code> is keyed on <code>(cutoff, n_gaussians, targets)</code>. Changing <code>data.cutoff</code> in a YAML without deleting the cache directory silently reuses the old graphs. Always delete the cache after changing cutoff — <code>diagnose.py</code> will rebuild it automatically.
+  </div>
+
+  <h4>B — Target distribution</h4>
+  <p>Reads the properties CSV and reports per-target statistics: range, mean ± std, percentiles, skewness, and dynamic range (orders of magnitude).</p>
+  <table class="param-table">
+    <thead><tr><th>Metric</th><th>What to look for</th><th>Fix if flagged</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="key">Skewness &gt; 1.0</td>
+        <td>A long right tail (typical for Mw, Mn) means a handful of large-valued molecules dominate the MSE. One badly-predicted outlier can drag R² from 0.8 down to 0.3.</td>
+        <td>Predict <code>log10(target)</code> and back-transform for reporting. This is often the single biggest lever and is independent of the model.</td>
+      </tr>
+      <tr>
+        <td class="key">Dynamic range &gt; 2 decades</td>
+        <td>Targets spanning 100× in value (e.g. Mw ranging from 10<sup>3</sup> to 10<sup>5</sup>) are inherently hard to fit with MSE on the raw scale.</td>
+        <td>Log transform. Standard scaling (zero mean, unit variance) does not remove skew.</td>
+      </tr>
+      <tr>
+        <td class="key">Missing (NaN) &gt; 30 %</td>
+        <td>The target is data-poor for this fold size; multi-task masking helps but the effective N is small.</td>
+        <td>Multi-task training with other targets; or collect more data for this property.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h4>C — Train-vs-CV gap <span style="font-size:0.85em;font-weight:normal">(optional — requires finished run directories)</span></h4>
+  <p>Reads <code>overfit_check.json</code> (train-on-all in-sample R²) and <code>metrics.json</code> (out-of-fold CV R²) from one or more completed run directories and prints them side-by-side. Pass multiple directories to compare angular models against baselines in one table.</p>
+  <table class="param-table">
+    <thead><tr><th>Pattern</th><th>Diagnosis</th><th>Fix</th></tr></thead>
+    <tbody>
+      <tr>
+        <td class="key">Train R² high (≥ 0.9), CV R² low</td>
+        <td><strong>Overfitting.</strong> The model memorises training data but cannot generalise. The angular models (DimeNet++, SphereNet, CoMENet) have the most capacity and hit this first on small N.</td>
+        <td>Add regularisation (<code>dropout</code>, <code>weight_decay</code>), reduce capacity (<code>num_blocks</code>, <code>hidden_channels</code>), or collect more training data.</td>
+      </tr>
+      <tr>
+        <td class="key">Train R² low, CV R² low</td>
+        <td><strong>Underfitting.</strong> The model cannot fit the training data. Likely an optimisation or featurisation problem.</td>
+        <td>Lower <code>lr</code> (try 5×10<sup>−4</sup>), more <code>epochs</code>, check triplet counts (Section A), consider a log transform (Section B).</td>
+      </tr>
+      <tr>
+        <td class="key">Baseline (RF/XGBoost) also low</td>
+        <td><strong>Data ceiling.</strong> The structure–property signal is weak — no model will rescue it.</td>
+        <td>Collect more / better data, review label quality, reconsider whether 3D structure is the right descriptor for this property.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <div class="note">
+    <strong>What is the overfit check?</strong> <code>run.py</code> (not <code>train.py</code>) automatically trains a second model on <em>all</em> molecules for <code>overfit_epochs</code> epochs after the CV loop and predicts the same data back. This in-sample R² is written to <code>overfit_check.json</code>. It doubles total training time — disable it during development with <code>training.overfit_check: false</code> and re-enable only for diagnosis.
+  </div>
+
+  <h3 id="diagnose-verdict">Verdict decision tree</h3>
+  <p>The script prints this decision tree at the end of every run:</p>
+  <ol>
+    <li><strong>Section A flagged zero or few triplets?</strong> → raise <code>data.cutoff</code>, wipe the cache, retrain. This is the #1 cause of angular models underperforming distance-only ones.</li>
+    <li><strong>Section B flagged high skew or wide dynamic range?</strong> → predict <code>log10(target)</code>. This is the highest-leverage change for Mw/Mn and is independent of the model.</li>
+    <li><strong>Section C shows high train R² but low CV R²?</strong> → overfitting: regularise or reduce capacity. Both low? → underfitting: lower LR, more epochs.</li>
+    <li><strong>Baseline also low in Section C?</strong> → data ceiling; no model can fix it.</li>
+  </ol>
+  <p>If Sections A and B are clean and the baseline is reasonable, the angular models are almost certainly overfitting (item 3) — this is the expected failure mode for the highest-capacity models on a small dataset.</p>
+
+  <h3 id="diagnose-cli">CLI reference</h3>
+  <pre><code># Fastest: data + target check from a config (Section A + B only):
+python scripts/diagnose.py --config configs/dimenet.yaml
+
+# Override cutoff to preview triplet counts before committing to a rebuild:
+python scripts/diagnose.py --config configs/dimenet.yaml --cutoff 6.0
+
+# Skip graph building (Section A) — target stats only, no torch needed:
+python scripts/diagnose.py --config configs/dimenet.yaml --skip-graphs
+
+# Full diagnosis including train-vs-CV gap (Section C):
+python scripts/diagnose.py --config configs/dimenet.yaml \
+    --results-dir results/dimenet/2026-06-18_101500 \
+                  results/comenet/2026-06-18_102200 \
+                  results/xgboost/2026-06-18_103000
+
+# No config — point directly at the data:
+python scripts/diagnose.py \
+    --xyz-dir data/xyz --properties data/properties.csv \
+    --targets Mw Mn --cutoff 5.0</code></pre>
+
+  <table class="param-table">
+    <thead><tr><th>Argument</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="key">--config</td><td class="default">—</td><td>YAML config file. Reads <code>data.xyz_dir</code>, <code>data.properties_csv</code>, <code>data.targets</code>, <code>data.cutoff</code>, and <code>data.n_gaussians</code>. All can be overridden by the flags below.</td></tr>
+      <tr><td class="key">--xyz-dir</td><td class="default">—</td><td>Path to the directory of <code>.xyz</code> files. Overrides <code>data.xyz_dir</code> from the config.</td></tr>
+      <tr><td class="key">--properties</td><td class="default">—</td><td>Path to the properties CSV. Overrides <code>data.properties_csv</code> from the config.</td></tr>
+      <tr><td class="key">--targets</td><td class="default">—</td><td>One or more target column names. Overrides <code>data.targets</code> from the config.</td></tr>
+      <tr><td class="key">--cutoff</td><td class="default">from config</td><td>Override the graph cutoff (Å) used when building graphs and counting triplets. Does not modify the config file. Useful for testing whether a larger cutoff would help before committing to a full rebuild.</td></tr>
+      <tr><td class="key">--results-dir</td><td class="default">—</td><td>One or more completed run directories (space-separated). Each must contain <code>metrics.json</code>; optionally also <code>overfit_check.json</code>. Enables Section C (train-vs-CV gap).</td></tr>
+      <tr><td class="key">--skip-graphs</td><td class="default">false</td><td>Skip Section A. Target distribution (Section B) runs without torch or torch_geometric. Use this on machines where PyTorch is not installed, or when you only want to check the target statistics.</td></tr>
+    </tbody>
+  </table>
+
+
   <!-- ════════════════════ HPO ════════════════════ -->
   <h2 id="hpo">Hyperparameter Optimisation (HPO)</h2>
   <p><strong>Script:</strong> <code>scripts/hpo.py</code> &nbsp;|&nbsp; <strong>Backend:</strong> <a href="https://optuna.readthedocs.io/" style="color:#2b6cb0">Optuna</a></p>
-  <p>Automatically searches the hyperparameter space for any of the six supported models using Bayesian optimisation (TPE sampler) with median pruning. GNN folds report intermediate RMSE values after each fold so unpromising trials are pruned early. Baseline (RF/XGBoost) trials reuse SOAP descriptors when the same <code>(rcut, nmax, lmax)</code> combination is encountered in consecutive trials.</p>
+  <p>Searches the hyperparameter space of any supported model — the six GNNs (<code>schnet</code>, <code>dimenet</code>, <code>cgcnn</code>, <code>mpnn</code>, <code>spherenet</code>, <code>comenet</code>) and the four descriptor models (<code>rf</code>, <code>xgboost</code>, <code>gpr</code>, <code>tabpfn</code>) — using Bayesian optimisation (TPE sampler) with median pruning. Both objectives report a running RMSE after each fold, so unpromising trials are pruned early. Descriptor trials cache the SOAP matrix, so a trial that revisits an already-seen <code>(rcut, nmax, lmax, sigma, center)</code> combination reuses it instead of recomputing.</p>
+
+  <h3 id="hpo-small-n">⚠ Do not tune a GNN on a small dataset</h3>
+  <div class="warning">
+    <p><strong>Below roughly N ≈ 500, HPO on <code>schnet</code> / <code>cgcnn</code> / <code>dimenet</code> / <code>mpnn</code> / <code>spherenet</code> / <code>comenet</code> does not merely waste compute — it returns a confident-looking answer that is noise.</strong> Three independent reasons, all of which bite hardest exactly where the data is smallest:</p>
+    <ul>
+      <li><strong>Every candidate is overparameterised, so there is nothing to choose between.</strong> As shipped, SchNet is <strong>370,689</strong> trainable parameters and CGCNN <strong>355,777</strong>. Even the <em>smallest</em> model the search space can propose is <strong>59,649</strong> (SchNet) and <strong>58,593</strong> (CGCNN). Against ~60 training examples, every configuration Optuna can reach interpolates the training fold perfectly. You are not ranking generalisation; you are ranking which overparameterised net got luckier on the validation fold.</li>
+      <li><strong>The objective is noisier than the effect being measured.</strong> With <code>--cv-folds 3</code> at N = 60, each trial is scored on ~20 held-out points, so its RMSE carries a standard error on the order of ±15%, before the fold-to-fold variance of retraining a 370k-parameter network on 40 examples. Genuine differences between hyperparameters at this scale are far smaller than that.</li>
+      <li><strong>TPE then reports the maximum over those noisy scores (the winner's curse).</strong> Selecting the best of 50 noisy estimates yields an optimistic number <em>even when every configuration is equally worthless</em>. This is observable: two SchNet trials on the same 50-sample data scored RMSE <strong>1090.96</strong> and <strong>173.90</strong> — a 6× spread that is sampling noise, not evidence about architecture.</li>
+    </ul>
+    <p><strong>A fourth trap applies at any N:</strong> choosing hyperparameters on a CV split and then reporting the CV score from that same split leaks the selection into the metric and inflates it. If you tune, report the final number on data the search never touched (nested CV, or a held-out test set).</p>
+    <p><strong>What to do instead at N ≲ 200</strong> — in order:</p>
+    <ol>
+      <li><strong>Find out whether there is any signal first.</strong> Run <code>gpr</code> or <code>tabpfn</code> on the descriptor path with fixed, sensible hyperparameters, <code>split.mode: repeated_kfold</code> (5×5, so you average over split luck), and read the <code>dummy_baseline</code> that <code>run.py</code> prints. <strong>A model that does not beat the train-fold-mean predictor has learned nothing</strong>, and no amount of tuning will change that — it is a statement about the data, not the hyperparameters.</li>
+      <li><strong>Need 3D structure without 1000 samples?</strong> Use <code>data.descriptor: pretrained</code> (frozen MACE encoder) and fit GPR on top. The representation was learned on millions of structures elsewhere; your 60 samples only have to fit a kernel over it. That is the honest way to get structural information into a small-N problem, and it is why that code path exists.</li>
+      <li><strong>Only tune a GNN once N ≳ 500–1000</strong>, i.e. once training one from scratch is defensible at all.</li>
+    </ol>
+    <p>The repo already encodes this judgement elsewhere: <code>scripts/train_gnn_tabpfn.py</code> hard-aborts below N = 200 unless you pass <code>--force</code>. <code>hpo.py</code> does not enforce it — the discipline is yours.</p>
+  </div>
 
   <h3>How it works</h3>
   <div class="how-it-works">
     <ul>
       <li><strong>Sampler:</strong> <code>TPESampler(seed)</code> — Tree-structured Parzen Estimator; models the distribution of good vs. bad hyperparameters and samples candidates from the promising region.</li>
       <li><strong>Pruner:</strong> <code>MedianPruner(n_startup_trials=5, n_warmup_steps=1)</code> — after 5 warm-up trials, any trial whose running RMSE (across folds) exceeds the median of completed trials is stopped early.</li>
-      <li><strong>GNN objective:</strong> runs <code>k</code>-fold cross-validation with an inline training loop (early stopping). Reports fold-level RMSE as intermediate values so the pruner can act between folds.</li>
-      <li><strong>Baseline objective:</strong> SOAP descriptors are cached in a dict keyed by <code>(round(rcut,3), nmax, lmax)</code>. Trials that revisit the same descriptor config reuse the cached arrays without re-computing.</li>
-      <li><strong>Output:</strong> the best trial's parameters are saved as flat JSON (<code>best_params.json</code>) and merged into a fully-resolved YAML config (<code>configs/&lt;model&gt;_best.yaml</code>) ready to pass directly to <code>scripts/train.py</code>.</li>
+      <li><strong>GNN objective:</strong> runs <code>k</code>-fold cross-validation with an inline training loop (early stopping). A <code>TargetScaler</code> is fitted on each training fold and the model trains in scaled space, matching <code>scripts/train.py</code>. Reports fold-level RMSE as intermediate values so the pruner can act between folds.</li>
+      <li><strong>Descriptor objective:</strong> mirrors <code>run_baseline()</code> in <code>scripts/run.py</code> fold-for-fold — the descriptor is whatever <code>data.descriptor</code> says (<code>soap</code> | <code>pretrained</code> | <code>tabular</code>), and a <code>TargetScaler</code> is fitted on the training fold only, with predictions inverted before scoring. This matters: without it a config specifying <code>scaling.targets: log-standard</code> would be optimised on raw targets and then trained on log targets, i.e. the study would tune a different problem to the one you finally fit.</li>
+      <li><strong>Descriptor caching:</strong> the SOAP matrix is memoised on <code>(rcut, nmax, lmax, sigma, center)</code>. Under <code>pretrained</code> or <code>tabular</code> nothing in the search space changes the matrix, so it is computed exactly once for the whole study.</li>
+      <li><strong>Conditional search space:</strong> the SOAP block is only searched when the descriptor <em>is</em> SOAP. Under <code>pretrained</code> / <code>tabular</code> there are no SOAP knobs, and suggesting them would spend TPE's budget on parameters that change nothing.</li>
+      <li><strong>Objective value:</strong> the mean RMSE across targets. <em>Note:</em> with multiple targets on different scales (e.g. <code>Mw</code> ≈ 10<sup>2</sup> and <code>xH</code> ≈ 10<sup>−1</sup>) this mean is dominated by the large-unit target, and the small one effectively does not influence the search.</li>
+      <li><strong>Output:</strong> the best trial's parameters are saved as flat JSON (<code>best_params.json</code>) and merged into a fully-resolved YAML config (<code>configs/&lt;model&gt;_best.yaml</code>), with the resolved <code>model.name</code> and <code>data.targets</code> baked in so it is self-contained. Feed it to <code>scripts/train.py</code> (GNNs, <code>rf</code>, <code>xgboost</code>) or <code>scripts/run.py</code> (<code>gpr</code>, <code>tabpfn</code>, which <code>train.py</code> cannot build).</li>
       <li><strong>Resumable:</strong> pass <code>--storage sqlite:///hpo.db</code> to persist the study. Interrupted runs continue from where they left off.</li>
     </ul>
   </div>
@@ -1127,7 +2498,7 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
       <tr><td class="key">atom_embed</td><td class="type">categorical</td><td class="default">[32, 64, 128]</td><td>Initial atom embedding size.</td></tr>
       <tr><td class="key">hidden</td><td class="type">categorical</td><td class="default">[64, 128, 256]</td><td>Hidden layer width.</td></tr>
       <tr><td class="key">n_layers</td><td class="type">int</td><td class="default">2 – 6</td><td>Number of CGConv layers.</td></tr>
-      <tr><td class="key">dropout</td><td class="type">float</td><td class="default">0.0 – 0.5</td><td>Dropout rate after pooling.</td></tr>
+      <tr><td class="key">dropout</td><td class="type">float</td><td class="default">0.0 – 0.4</td><td>Dropout rate after pooling.</td></tr>
       <tr><td class="key">lr</td><td class="type">float (log)</td><td class="default">1e-4 – 5e-3</td><td>Adam learning rate.</td></tr>
       <tr><td class="key">weight_decay</td><td class="type">float (log)</td><td class="default">1e-6 – 1e-3</td><td>L2 regularisation.</td></tr>
       <tr><td class="key">batch_size</td><td class="type">categorical</td><td class="default">[8, 16, 32]</td><td>Training batch size.</td></tr>
@@ -1141,7 +2512,7 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
       <tr><td class="key">atom_embed</td><td class="type">categorical</td><td class="default">[32, 64, 128]</td><td>Initial atom embedding size.</td></tr>
       <tr><td class="key">hidden</td><td class="type">categorical</td><td class="default">[128, 256, 512]</td><td>Edge hidden state width.</td></tr>
       <tr><td class="key">n_steps</td><td class="type">int</td><td class="default">2 – 5</td><td>Message passing steps.</td></tr>
-      <tr><td class="key">dropout</td><td class="type">float</td><td class="default">0.0 – 0.5</td><td>Dropout rate.</td></tr>
+      <tr><td class="key">dropout</td><td class="type">float</td><td class="default">0.0 – 0.4</td><td>Dropout rate.</td></tr>
       <tr><td class="key">lr</td><td class="type">float (log)</td><td class="default">1e-4 – 5e-3</td><td>Adam learning rate.</td></tr>
       <tr><td class="key">weight_decay</td><td class="type">float (log)</td><td class="default">1e-6 – 1e-3</td><td>L2 regularisation.</td></tr>
       <tr><td class="key">batch_size</td><td class="type">categorical</td><td class="default">[8, 16, 32]</td><td>Training batch size.</td></tr>
@@ -1152,13 +2523,10 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
   <table class="param-table">
     <thead><tr><th>Parameter</th><th>Type</th><th>Range / Choices</th><th>Description</th></tr></thead>
     <tbody>
-      <tr><td class="key">n_estimators</td><td class="type">int</td><td class="default">100 – 1000</td><td>Number of trees.</td></tr>
-      <tr><td class="key">max_depth</td><td class="type">int (+ None)</td><td class="default">3 – 20, or None</td><td>Maximum tree depth.</td></tr>
-      <tr><td class="key">min_samples_split</td><td class="type">int</td><td class="default">2 – 10</td><td>Minimum samples required to split a node.</td></tr>
-      <tr><td class="key">max_features</td><td class="type">categorical</td><td class="default">["sqrt", "log2", 1.0]</td><td>Feature subsampling strategy per split.</td></tr>
-      <tr><td class="key">soap_rcut</td><td class="type">float</td><td class="default">4.0 – 8.0</td><td>SOAP descriptor cutoff radius (Å).</td></tr>
-      <tr><td class="key">soap_nmax</td><td class="type">int</td><td class="default">4 – 12</td><td>Radial basis functions per species pair.</td></tr>
-      <tr><td class="key">soap_lmax</td><td class="type">int</td><td class="default">4 – 9</td><td>Maximum angular momentum quantum number.</td></tr>
+      <tr><td class="key">n_estimators</td><td class="type">int (step 100)</td><td class="default">100 – 1000</td><td>Number of trees.</td></tr>
+      <tr><td class="key">max_depth</td><td class="type">categorical</td><td class="default">[None, 5, 10, 20, 30]</td><td>Maximum tree depth (None = unlimited).</td></tr>
+      <tr><td class="key">min_samples_leaf</td><td class="type">int</td><td class="default">1 – 10</td><td>Minimum samples per leaf.</td></tr>
+      <tr><td class="key">soap_*</td><td class="type">—</td><td class="default">see below</td><td>SOAP block, searched only when <code>data.descriptor: soap</code>.</td></tr>
     </tbody>
   </table>
 
@@ -1166,13 +2534,45 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
   <table class="param-table">
     <thead><tr><th>Parameter</th><th>Type</th><th>Range / Choices</th><th>Description</th></tr></thead>
     <tbody>
-      <tr><td class="key">n_estimators</td><td class="type">int</td><td class="default">100 – 1000</td><td>Boosting rounds.</td></tr>
+      <tr><td class="key">n_estimators</td><td class="type">int (step 100)</td><td class="default">100 – 1000</td><td>Boosting rounds.</td></tr>
       <tr><td class="key">max_depth</td><td class="type">int</td><td class="default">3 – 10</td><td>Maximum tree depth.</td></tr>
-      <tr><td class="key">learning_rate</td><td class="type">float (log)</td><td class="default">1e-3 – 0.3</td><td>Gradient step size (shrinkage).</td></tr>
-      <tr><td class="key">subsample</td><td class="type">float</td><td class="default">0.5 – 1.0</td><td>Row subsampling ratio per tree.</td></tr>
-      <tr><td class="key">colsample_bytree</td><td class="type">float</td><td class="default">0.5 – 1.0</td><td>Column subsampling ratio per tree.</td></tr>
-      <tr><td class="key">reg_alpha</td><td class="type">float (log)</td><td class="default">1e-8 – 1.0</td><td>L1 regularisation (lasso).</td></tr>
-      <tr><td class="key">reg_lambda</td><td class="type">float (log)</td><td class="default">1e-8 – 1.0</td><td>L2 regularisation (ridge).</td></tr>
+      <tr><td class="key">learning_rate</td><td class="type">float (log)</td><td class="default">0.01 – 0.3</td><td>Gradient step size (shrinkage).</td></tr>
+      <tr><td class="key">subsample</td><td class="type">float</td><td class="default">0.6 – 1.0</td><td>Row subsampling ratio per tree.</td></tr>
+      <tr><td class="key">colsample_bytree</td><td class="type">float</td><td class="default">0.6 – 1.0</td><td>Column subsampling ratio per tree.</td></tr>
+      <tr><td class="key">soap_*</td><td class="type">—</td><td class="default">see below</td><td>SOAP block, searched only when <code>data.descriptor: soap</code>.</td></tr>
+    </tbody>
+  </table>
+
+  <h4>GPR <span style="font-weight:400;font-size:13px;color:#4a5568">— the recommended model at N ≤ 200</span></h4>
+  <p>The kernel's <code>length_scale</code> and constant are fitted by scikit-learn's own marginal-likelihood optimiser, so searching them here would be redundant. The study tunes only what that optimiser <em>cannot</em> choose for itself: the discrete kernel shape, the noise/restart budget it starts from, and the width of the input space it sees.</p>
+  <table class="param-table">
+    <thead><tr><th>Parameter</th><th>Type</th><th>Range / Choices</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="key">nu</td><td class="type">categorical</td><td class="default">[0.5, 1.5, 2.5]</td><td>Matérn smoothness — a discrete choice of kernel, not a continuous knob.</td></tr>
+      <tr><td class="key">noise_level</td><td class="type">float (log)</td><td class="default">1e-6 – 1e0</td><td>Initial <code>WhiteKernel</code> noise (the optimiser refines it from here).</td></tr>
+      <tr><td class="key">n_restarts</td><td class="type">int</td><td class="default">0 – 6</td><td>Restarts of the kernel hyperparameter optimiser.</td></tr>
+      <tr><td class="key">pca_components</td><td class="type">categorical</td><td class="default">[None, 8, 16, 32, 64]</td><td>PCA width applied per fold. <code>None</code> = feed the raw descriptor.</td></tr>
+      <tr><td class="key">soap_*</td><td class="type">—</td><td class="default">see below</td><td>SOAP block, searched only when <code>data.descriptor: soap</code>.</td></tr>
+    </tbody>
+  </table>
+
+  <h4>TabPFN</h4>
+  <p>TabPFN is a <em>pretrained</em> in-context model: it has no weights to train, so its real search space is the representation you hand it plus the inference-time ensemble.</p>
+  <table class="param-table">
+    <thead><tr><th>Parameter</th><th>Type</th><th>Range / Choices</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="key">n_estimators</td><td class="type">int</td><td class="default">1 – 8</td><td>Members of the in-context ensemble. Cost is linear in this.</td></tr>
+      <tr><td class="key">softmax_temperature</td><td class="type">float</td><td class="default">0.6 – 1.4</td><td>Sharpness of the predicted output distribution.</td></tr>
+      <tr><td class="key">pca_components</td><td class="type">categorical</td><td class="default">[8, 16, 32, 64]<br><span style="font-size:12px">[None, 8, 16, 32] if <code>tabular</code></span></td><td>Never <code>None</code> on a structural descriptor: TabPFN was pretrained on tables of ≤ ~500 features and rejects wider input, while raw SOAP is several thousand dims. A <code>tabular</code> descriptor is already narrow and its columns are individually meaningful, so <code>None</code> is allowed there (and is usually right).</td></tr>
+      <tr><td class="key">soap_*</td><td class="type">—</td><td class="default">see below</td><td>SOAP block, searched only when <code>data.descriptor: soap</code>.</td></tr>
+    </tbody>
+  </table>
+
+  <h4>SOAP block <span style="font-weight:400;font-size:13px;color:#4a5568">— shared by all four descriptor models</span></h4>
+  <p>Searched jointly with the model, and <strong>only</strong> when <code>data.descriptor: soap</code>. Under <code>pretrained</code> or <code>tabular</code> these parameters do not exist and are not sampled.</p>
+  <table class="param-table">
+    <thead><tr><th>Parameter</th><th>Type</th><th>Range / Choices</th><th>Description</th></tr></thead>
+    <tbody>
       <tr><td class="key">soap_rcut</td><td class="type">float</td><td class="default">4.0 – 8.0</td><td>SOAP descriptor cutoff radius (Å).</td></tr>
       <tr><td class="key">soap_nmax</td><td class="type">int</td><td class="default">4 – 12</td><td>Radial basis functions per species pair.</td></tr>
       <tr><td class="key">soap_lmax</td><td class="type">int</td><td class="default">4 – 9</td><td>Maximum angular momentum quantum number.</td></tr>
@@ -1183,34 +2583,41 @@ python scripts/inverse_design.py --Mw 200000 --comonomer_affinity 0.4 --n-candid
   <table class="param-table">
     <thead><tr><th>Argument</th><th>Default</th><th>Description</th></tr></thead>
     <tbody>
-      <tr><td class="key">--model</td><td class="default">required</td><td>One of <code>schnet</code>, <code>dimenet</code>, <code>cgcnn</code>, <code>mpnn</code>, <code>rf</code>, <code>xgboost</code>.</td></tr>
-      <tr><td class="key">--target</td><td class="default">Mw</td><td>One or more target column names from <code>properties.csv</code>.</td></tr>
-      <tr><td class="key">--config</td><td class="default">None</td><td>Base YAML config; HPO overrides the hyperparameter keys while keeping fixed settings (device, epochs, etc.).</td></tr>
+      <tr><td class="key">--config</td><td class="default">configs/&lt;model&gt;.yaml</td><td>Base YAML config, and <strong>the source of truth</strong>: <code>model.name</code> and <code>data.targets</code> are read from it, exactly as <code>run.py</code> does. HPO overrides the searched hyperparameter keys and keeps everything else (paths, device, scaling, epochs).</td></tr>
+      <tr><td class="key">--model</td><td class="default">from <code>model.name</code></td><td>Overrides the config. One of <code>schnet</code>, <code>dimenet</code>, <code>cgcnn</code>, <code>mpnn</code>, <code>spherenet</code>, <code>comenet</code>, <code>rf</code>, <code>xgboost</code>, <code>gpr</code>, <code>tabpfn</code>. Passing it <em>without</em> <code>--config</code> selects <code>configs/&lt;model&gt;.yaml</code>. Give at least one of <code>--config</code> / <code>--model</code>.</td></tr>
+      <tr><td class="key">--target</td><td class="default">from <code>data.targets</code></td><td>Overrides the config. One or more target column names from <code>properties.csv</code>.</td></tr>
       <tr><td class="key">--n-trials</td><td class="default">50</td><td>Total number of Optuna trials to run.</td></tr>
-      <tr><td class="key">--cv</td><td class="default">kfold</td><td>Cross-validation strategy used inside each trial (<code>kfold</code> | <code>loocv</code> | <code>scaffold</code>).</td></tr>
-      <tr><td class="key">--k</td><td class="default">5</td><td>Number of folds for <code>kfold</code> / <code>scaffold</code> mode.</td></tr>
+      <tr><td class="key">--cv-folds</td><td class="default">3</td><td>k for the k-fold CV run inside each trial (fewer than the final evaluation, for speed). The split is always <code>kfold</code>.</td></tr>
+      <tr><td class="key">--hpo-epochs</td><td class="default">150</td><td>Max epochs per fold during HPO (GNNs only).</td></tr>
+      <tr><td class="key">--hpo-patience</td><td class="default">30</td><td>Early-stopping patience during HPO (GNNs only).</td></tr>
+      <tr><td class="key">--timeout</td><td class="default">None</td><td>Stop the study after this many seconds.</td></tr>
+      <tr><td class="key">--storage</td><td class="default">None</td><td>Optuna storage URL, e.g. <code>sqlite:///hpo.db</code>. Enables resumable studies. The study name is derived as <code>&lt;model&gt;_&lt;targets&gt;</code>.</td></tr>
+      <tr><td class="key">--xyz-dir</td><td class="default">from <code>data.xyz_dir</code></td><td>Override the structure directory.</td></tr>
+      <tr><td class="key">--properties</td><td class="default">from <code>data.properties_csv</code></td><td>Override the properties CSV.</td></tr>
       <tr><td class="key">--output-dir</td><td class="default">results/&lt;model&gt;/hpo</td><td>Directory for output files.</td></tr>
-      <tr><td class="key">--storage</td><td class="default">None</td><td>Optuna storage URL, e.g. <code>sqlite:///hpo.db</code>. Enables resumable studies.</td></tr>
-      <tr><td class="key">--study-name</td><td class="default">&lt;model&gt;_hpo</td><td>Optuna study name (used with <code>--storage</code> for persistence).</td></tr>
       <tr><td class="key">--seed</td><td class="default">42</td><td>Random seed for the TPE sampler and data splits.</td></tr>
-      <tr><td class="key">--device</td><td class="default">auto</td><td>GNN device override (<code>cpu</code> | <code>cuda</code>).</td></tr>
+      <tr><td class="key">--device</td><td class="default">auto</td><td>Device override (<code>cpu</code> | <code>cuda</code>) for the GNNs and for TabPFN, which is also a torch model. <code>rf</code> / <code>xgboost</code> / <code>gpr</code> are scikit-learn and stay on the CPU.</td></tr>
     </tbody>
   </table>
 
   <h3>Example commands</h3>
-<pre><code># Optimise SchNet for Mw (50 trials, 5-fold CV)
-python scripts/hpo.py --model schnet --target Mw --config configs/schnet.yaml --n-trials 50
+<pre><code># The config is the source of truth — model and targets come from the YAML
+python scripts/hpo.py --config configs/gpr.yaml --n-trials 50
 
-# Optimise DimeNet++ for Mw + Mn, resumable
-python scripts/hpo.py --model dimenet --target Mw Mn --config configs/dimenet.yaml \
-    --n-trials 60 --storage sqlite:///hpo.db --study-name dimenet_hpo
+# --model alone selects configs/&lt;model&gt;.yaml
+python scripts/hpo.py --model schnet --n-trials 50
 
-# Optimise Random Forest (includes SOAP descriptor search)
-python scripts/hpo.py --model rf --target Mw Mn comonomer_affinity \
-    --config configs/baseline.yaml --n-trials 80
+# --model / --target override the config without editing it
+python scripts/hpo.py --config configs/rf.yaml --target Mw Mn --n-trials 80
 
-# Then train with the best config (written automatically)
-python scripts/train.py --model schnet --target Mw --config configs/schnet_best.yaml</code></pre>
+# Resumable study (interrupted runs continue from the SQLite file)
+python scripts/hpo.py --config configs/dimenet.yaml \
+    --n-trials 60 --storage sqlite:///hpo.db
+
+# Then train with the best config, written automatically:
+python scripts/run.py configs/gpr_best.yaml                      # gpr / tabpfn
+python scripts/train.py --model schnet --target Mw \
+    --config configs/schnet_best.yaml                            # GNNs, rf, xgboost</code></pre>
 
   <h3>Output files</h3>
   <div class="output-list">
@@ -1229,6 +2636,53 @@ python scripts/train.py --model schnet --target Mw --config configs/schnet_best.
   <div class="note">
     <strong>Tip:</strong> Use <code>--cv kfold --k 3</code> for fast exploration (fewer trials needed) and then run a final <code>loocv</code> evaluation with the best config to get accurate held-out metrics for your dataset size.
   </div>
+
+  <h3 id="hpo-gnn-tabpfn">GNN + TabPFN end-to-end HPO</h3>
+  <p><strong>Script:</strong> <code>scripts/hpo_gnn_tabpfn.py</code> &nbsp;|&nbsp; <strong>Tunes:</strong> the meta-learning trainer <code>scripts/train_gnn_tabpfn.py</code></p>
+  <p>Companion to <code>hpo.py</code> for the end-to-end GNN + TabPFN pipeline, where the GNN encoder is optimised directly for TabPFN in-context regression (SPSA) rather than a standard MSE head. It reuses <code>hpo.py</code>'s per-model GNN architecture + <code>lr</code>/<code>weight_decay</code> search space and adds the TabPFN meta-learning knobs.</p>
+  <div class="how-it-works">
+    <ul>
+      <li><strong>Search space:</strong> GNN architecture + <code>lr</code>/<code>weight_decay</code> (from <code>hpo.py</code>'s <code>_SUGGEST</code>) plus <code>meta_query_frac</code> (0.15–0.50), <code>n_spsa</code> (4–16), and <code>spsa_eps</code> (1e-3–5e-2, log).</li>
+      <li><strong>Objective:</strong> each trial runs one full <em>holdout</em> training and is scored by its <strong>best validation loss</strong>, read from that trial's <code>loss_curves.json</code>. The test split is never used for tuning — no selection leakage.</li>
+      <li><strong>No pruning:</strong> unlike the CV path, the e2e trainer is monolithic (holdout, no per-fold callback), so there is nothing to report mid-trial. Control cost with <code>--hpo-epochs</code> and <code>--n-trials</code>; each epoch costs <code>2·n_spsa·n_targets</code> TabPFN calls.</li>
+      <li><strong>Split source:</strong> <code>val_frac</code>/<code>test_frac</code> and the base architecture come from the model YAML (<code>--model-config</code>, default <code>configs/&lt;model&gt;.yaml</code>); <code>--val-frac</code>/<code>--test-frac</code> override.</li>
+      <li><strong>Output:</strong> best architecture is written to <code>configs/&lt;model&gt;_tabpfn_best.yaml</code>; the tuned TabPFN knobs stay in <code>best_params.json</code> and are passed as CLI flags to <code>train_gnn_tabpfn.py</code> for the final full-budget run.</li>
+    </ul>
+  </div>
+
+  <h4>CLI reference</h4>
+  <table class="param-table">
+    <thead><tr><th>Argument</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="key">--model</td><td class="default">required</td><td>GNN with an <code>encode()</code> method: <code>schnet</code>, <code>dimenet</code>, <code>cgcnn</code>, <code>mpnn</code> (+ <code>spherenet</code>, <code>comenet</code>).</td></tr>
+      <tr><td class="key">--target</td><td class="default">required</td><td>One or more target column names from <code>properties.csv</code>.</td></tr>
+      <tr><td class="key">--model-config</td><td class="default">configs/&lt;model&gt;.yaml</td><td>Model YAML supplying architecture, data paths, scaling, and <code>split.val_frac</code>/<code>test_frac</code>.</td></tr>
+      <tr><td class="key">--n-trials</td><td class="default">30</td><td>Total number of Optuna trials.</td></tr>
+      <tr><td class="key">--hpo-epochs</td><td class="default">60</td><td>Max epochs per trial (early stopping via <code>--hpo-patience</code> may end sooner).</td></tr>
+      <tr><td class="key">--hpo-patience</td><td class="default">20</td><td>Early-stopping patience per trial.</td></tr>
+      <tr><td class="key">--n-estimators-train</td><td class="default">1</td><td>TabPFN ensemble size inside the SPSA loop (1 = fast, noisy).</td></tr>
+      <tr><td class="key">--extra-features</td><td class="default">none</td><td>CSV column(s) to z-score and append to GNN embeddings before TabPFN.</td></tr>
+      <tr><td class="key">--storage</td><td class="default">None</td><td>Optuna storage URL, e.g. <code>sqlite:///results/&lt;model&gt;_tabpfn_e2e/hpo/study.db</code>. Enables resumable studies.</td></tr>
+      <tr><td class="key">--device</td><td class="default">auto</td><td><code>cpu</code> | <code>cuda</code> | <code>auto</code>.</td></tr>
+      <tr><td class="key">--seed</td><td class="default">42</td><td>Random seed for the TPE sampler and the holdout split.</td></tr>
+      <tr><td class="key">--output-dir</td><td class="default">results/&lt;model&gt;_tabpfn_e2e/hpo</td><td>Directory for study outputs (per-trial runs under <code>trials/</code>).</td></tr>
+    </tbody>
+  </table>
+
+  <h4>Example commands</h4>
+<pre><code># Optimise SchNet+TabPFN for Mw (30 trials, 60 epochs/trial)
+python scripts/hpo_gnn_tabpfn.py --model schnet --target Mw --n-trials 30
+
+# Multi-target, resumable across interruptions
+python scripts/hpo_gnn_tabpfn.py --model schnet --target Mw Mn \
+    --hpo-epochs 60 --n-trials 40 \
+    --storage sqlite:///results/schnet_tabpfn_e2e/hpo/study.db
+
+# Then train the final model at the full epoch budget with the printed flags
+# (point model.config in configs/gnn_tabpfn.yaml at configs/schnet_tabpfn_best.yaml)
+python scripts/train_gnn_tabpfn.py --model schnet --target Mw \
+    --config configs/gnn_tabpfn.yaml \
+    --meta-query-frac 0.3 --n-spsa 8 --spsa-eps 0.01</code></pre>
 
 
   <!-- ════════════════════ VAE ════════════════════ -->
@@ -1308,13 +2762,13 @@ python scripts/train.py --model schnet --target Mw --config configs/schnet_best.
       <li><strong>β annealing:</strong> At each epoch, β = min(beta, beta × epoch / beta_warmup). This ramp prevents the KL term from dominating early training.</li>
       <li><strong>Forward pass (per batch):</strong> GNN encodes graphs to (μ, log σ²) → reparameterise to z → MLP decoder produces atom-type and adjacency logits → property head predicts targets. Total loss = recon + β·KL + λ·prop, gradients clipped to norm 5.0.</li>
       <li><strong>Early stopping:</strong> Best model state (lowest validation total loss) is restored. Checkpoint saved to <code>results/vae/vae_checkpoint.pt</code>.</li>
-      <li><strong>Post-training:</strong> All catalysts are encoded to latent vectors (μ only) and saved to <code>results/vae/latent_vectors.npy</code>. UMAP 2D projections coloured by target properties are saved to <code>results/vae/umap/</code>.</li>
+      <li><strong>Post-training:</strong> All catalysts are encoded to latent vectors (μ only) and saved to <code>results/vae/latent_vectors.npy</code>. UMAP 2D projections coloured by target properties are saved to <code>results/vae/umap/</code>. The set of elements present in the training data is recorded to <code>results/vae/allowed_elements.json</code> for use by inverse design's element restriction.</li>
     </ol>
   </div>
 
   <h3>Run command</h3>
+  <p>Targets default to <code>data.targets</code> in <code>vae.yaml</code>; pass <code>--targets</code> only to override the config.</p>
   <pre><code>python scripts/train_vae.py --config configs/vae.yaml \
-    --targets Mw Mn comonomer_affinity \
     --xyz-dir data/xyz \
     --properties data/properties.csv \
     --output-dir results/vae</code></pre>
@@ -1335,7 +2789,7 @@ python scripts/train.py --model schnet --target Mw --config configs/schnet_best.
       <li><strong>Build acquisition objective:</strong> A scalar objective is computed for each known catalyst as the negative squared distance (in normalised property space) between its known properties and the specified targets. This maps multi-property optimisation to a single scalar suitable for GP regression.</li>
       <li><strong>Fit Gaussian Process:</strong> A <code>SingleTaskGP</code> (BoTorch) is fitted on {z_i → objective_i} over the valid (non-NaN) subset. The GP models the property landscape in latent space.</li>
       <li><strong>Bayesian optimisation:</strong> Upper Confidence Bound (UCB, β = 2.0) acquisition is optimised over the latent space bounds (training range ± 1.0) using L-BFGS-B with 5 restarts. Repeated <code>n-candidates</code> times to generate a set of candidate latent vectors z*.</li>
-      <li><strong>Decode candidates:</strong> Each z* is decoded by the MLP decoder to atom-type logits; argmax gives the predicted element at each position; positions predicted as class 0 ("no atom") are excluded. Result is an approximate elemental composition.</li>
+      <li><strong>Decode candidates:</strong> Each z* is decoded by the MLP decoder to atom-type logits; argmax gives the predicted element at each position; positions predicted as class 0 ("no atom") are excluded. Result is an approximate elemental composition. By default the logits are first masked to the <em>allowed element set</em> (see below) so out-of-distribution latent vectors cannot hallucinate elements absent from training.</li>
       <li><strong>Property prediction:</strong> The property predictor head of the VAE maps z* → predicted target values.</li>
       <li><strong>Output:</strong> Compositions, predicted properties, and latent vectors are saved to <code>results/inverse_design/candidates.json</code>.</li>
     </ol>
@@ -1345,14 +2799,18 @@ python scripts/train.py --model schnet --target Mw --config configs/schnet_best.
     <strong>Candidates are compositions, not structures.</strong> The decoder outputs elemental compositions (e.g., {C: 12, H: 20, Rh: 1}), not 3D geometries. To validate: construct a 3D geometry with Avogadro or GaussView and run DFT geometry optimisation before use.
   </div>
 
+  <div class="note">
+    <strong>Element restriction.</strong> The decoder vocabulary spans all atomic numbers up to <code>MAX_Z = 86</code>, independent of which elements appear in training, and Bayesian optimisation deliberately explores latent regions beyond the training data — so an unrestricted decode can emit elements your dataset never contained. To prevent this, <code>train_vae.py</code> writes the training element set to <code>results/vae/allowed_elements.json</code>, and <code>inverse_design.py</code> masks the decoder logits to those elements by default. Override with <code>--allowed-elements</code> (symbols or atomic numbers) or disable with <code>--allow-all-elements</code>. Resolution order: <code>--allow-all-elements</code> &gt; <code>--allowed-elements</code> &gt; <code>allowed_elements.json</code> &gt; unrestricted. VAEs trained before this feature have no <code>allowed_elements.json</code>; pass <code>--allowed-elements</code> explicitly or retrain.
+  </div>
+
   <h3>Run command</h3>
   <pre><code>python scripts/inverse_design.py \
     --vae-dir results/vae \
     --vae-config configs/vae.yaml \
     --properties data/properties.csv \
-    --Mw 200000 \
-    --Mn 100000 \
-    --comonomer_affinity 0.4 \
+    --target Mw=200000 \
+    --target Mn=100000 \
+    --target comonomer_affinity=0.4 \
     --n-candidates 10 \
     --output-dir results/inverse_design</code></pre>
 
@@ -1363,14 +2821,269 @@ python scripts/train.py --model schnet --target Mw --config configs/schnet_best.
       <tr><td class="key">--vae-dir</td><td class="default">results/vae</td><td>Directory containing <code>vae_checkpoint.pt</code> and <code>latent_vectors.npy</code> from a completed VAE training run.</td></tr>
       <tr><td class="key">--vae-config</td><td class="default">configs/vae.yaml</td><td>VAE config file used during training. Must match the checkpoint architecture.</td></tr>
       <tr><td class="key">--properties</td><td class="default">data/properties.csv</td><td>CSV with known catalyst property values, used to build the GP training set.</td></tr>
-      <tr><td class="key">--targets</td><td class="default">Mw Mn comonomer_affinity</td><td>Target property names (must match CSV columns).</td></tr>
-      <tr><td class="key">--Mw</td><td class="default">None</td><td>Desired value for Mw. Omit to leave unconstrained.</td></tr>
-      <tr><td class="key">--Mn</td><td class="default">None</td><td>Desired value for Mn. Omit to leave unconstrained.</td></tr>
-      <tr><td class="key">--comonomer_affinity</td><td class="default">None</td><td>Desired value for comonomer_affinity. Omit to leave unconstrained.</td></tr>
+      <tr><td class="key">--targets</td><td class="default">data.targets</td><td>Target property names (must match CSV columns). Defaults to <code>data.targets</code> in the VAE config; pass this flag only to override it.</td></tr>
+      <tr><td class="key">--target NAME=VALUE</td><td class="default">—</td><td>Desired value for a target, repeatable (e.g. <code>--target Mw=200000 --target comonomer_affinity=0.4</code>). Each <code>NAME</code> must be one of the targets. Omit a target to leave it unconstrained.</td></tr>
       <tr><td class="key">--n-candidates</td><td class="default">10</td><td>Number of candidate latent vectors to propose via BO.</td></tr>
+      <tr><td class="key">--allowed-elements</td><td class="default">allowed_elements.json</td><td>Restrict decoded compositions to these elements (symbols like <code>C H O Ti</code>, or atomic numbers). Defaults to the training element set in <code>&lt;vae-dir&gt;/allowed_elements.json</code> if present, otherwise unrestricted.</td></tr>
+      <tr><td class="key">--allow-all-elements</td><td class="default">False</td><td>Disable element restriction entirely (decoder may emit any element up to <code>MAX_Z = 86</code>). Overrides <code>--allowed-elements</code>.</td></tr>
       <tr><td class="key">--output-dir</td><td class="default">results/inverse_design</td><td>Directory where <code>candidates.json</code> and companion files are written.</td></tr>
     </tbody>
   </table>
+
+  <!-- ── Building Structures ── -->
+  <h2 id="build-structures">Building Structures from Candidates</h2>
+  <p><code>candidates.json</code> stores only an elemental <em>composition</em> per candidate (e.g. {C: 12, H: 20, Rh: 1}) — no bonds and no coordinates. A composition does not define a unique molecule, and this VAE does not produce trustworthy connectivity (its <code>edge_decoder</code> head is computed but never enters the training loss, so it stays at random initialisation). There is therefore no reliable way to auto-generate a correct 3D structure from the model output.</p>
+  <p><code>scripts/build_structures.py</code> does the small, dependable part: it converts each candidate into a Hill-notation chemical formula and a placeholder <code>.xyz</code> (atoms placed on a loose cubic grid, no overlaps), and writes a <code>summary.csv</code> of formulae and predicted properties.</p>
+
+  <div class="warning">
+    <strong>Placeholder geometries, not structures.</strong> The <code>.xyz</code> files have atoms on a grid with no meaningful geometry or bonds. Open each in Avogadro/GaussView, set the correct connectivity (using the formula as a constraint), and run a DFT geometry optimisation before use.
+  </div>
+
+  <h3>Run command</h3>
+  <pre><code>python scripts/build_structures.py \
+    --candidates results/inverse_design/candidates.json \
+    --output-dir results/inverse_design/structures \
+    --spacing 2.0</code></pre>
+
+  <h3>Build CLI arguments</h3>
+  <table class="param-table">
+    <thead><tr><th>Argument</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="key">--candidates</td><td class="default">results/inverse_design/candidates.json</td><td>Path to the <code>candidates.json</code> produced by <code>inverse_design.py</code>.</td></tr>
+      <tr><td class="key">--output-dir</td><td class="default">&lt;candidates dir&gt;/structures</td><td>Directory for the <code>.xyz</code> files and <code>summary.csv</code>.</td></tr>
+      <tr><td class="key">--spacing</td><td class="default">2.0</td><td>Grid spacing in Å for the placeholder geometry. Larger values space atoms further apart in the starting scaffold.</td></tr>
+    </tbody>
+  </table>
+
+  <!-- ════════════════════ ORGANOMETALLIC ENUMERATION SCREENING ════════════════════ -->
+  <h2 id="screen-overview">Enumeration Screening (organometallic inverse design)</h2>
+  <p>An alternative to the Graph VAE that produces <strong>chemically valid 3D structures</strong> instead of compositions. Rather than generating molecules atom-by-atom (which collapses on small datasets and cannot place metals), it enumerates candidates over a <em>structured design space</em> of real building blocks — metal centre × oxidation state × spin × ligands — builds each as a 3D complex with <strong>molSimplify</strong>, scores it with a trained forward GNN model, and ranks by closeness to your target properties. Every candidate is buildable by construction, so there is no decoder hallucination.</p>
+
+  <div class="note">
+    <strong>Why this instead of the VAE?</strong> The VAE decoder is untrained for connectivity and its latent space is too sparse to learn chemistry from ≤ 200 examples, so it emits compositions, not structures. Enumeration sidesteps generation entirely: structures come from known coordination chemistry, and the only learned component is the <em>forward</em> property predictor you have already trained and validated.
+  </div>
+
+  <h3>Pipeline (Phases 0–3)</h3>
+  <div class="workflow">
+    <ol>
+      <li><strong>Phase 0 — Enumerate</strong> (<code>src/design/space.py</code>): expand <code>configs/design_space.yaml</code> into the Cartesian product of every variable axis → a flat list of fully-resolved candidate specs.</li>
+      <li><strong>Phase 1 — Build</strong> (<code>src/design/builder.py</code>): each spec is turned into a 3D <code>.xyz</code> via molSimplify's Python API (<code>startgen_pythonic</code>), run in an isolated subprocess so the build has a timeout and molSimplify's global state does not leak into the screen (placement + force-field clean-up). Failures (e.g. an unknown ligand name) are skipped and reported, not fatal.</li>
+      <li><strong>Phase 2 — Score</strong> (<code>src/design/scorer.py</code>): each structure is featurised with the same <code>xyz_to_data()</code> used in training and passed through every saved CV-fold checkpoint; the ensemble mean is the prediction and the spread is a simple uncertainty. Real units are recovered by re-fitting the <code>TargetScaler</code> from <code>properties.csv</code>.</li>
+      <li><strong>Phase 3 — Rank</strong> (<code>scripts/screen_library.py</code>): candidates are scored by the summed squared normalised deviation from your <code>--target</code> values (lower = better) and written to <code>ranking.csv</code> / <code>ranking.json</code>, with the best <code>--top-k</code> structures copied to a <code>top_k/</code> folder.</li>
+    </ol>
+  </div>
+
+  <div class="warning">
+    <strong>Requires molSimplify.</strong> Install it (and its <code>openbabel</code> dependency) in the project environment before running Phase 1: <code>conda install -c conda-forge molsimplify openbabel</code>. The builder imports molSimplify in Python (it does <em>not</em> use the <code>molsimplify</code> console script, whose structure generator is broken in recent builds), so molSimplify must be importable in the same environment that runs the screen. Phases 0/2/3 run without it, but no structures are built.
+  </div>
+
+  <!-- ── design_space.yaml ── -->
+  <h2 id="screen-designspace">The <code>design_space.yaml</code> config</h2>
+  <p><strong>Config file:</strong> <code>configs/design_space.yaml</code>. It has two top-level keys: <code>defaults</code> and <code>scaffolds</code>. The central convention is:</p>
+  <div class="note">
+    A <strong>list</strong> value (<code>[a, b, c]</code>) is a <em>variable axis</em> — the screener enumerates every option. A <strong>scalar</strong> value is fixed for that scaffold. The total candidate count is the product of the lengths of all list-valued fields across all scaffolds.
+  </div>
+
+  <pre><code>defaults:
+  ff: uff            # molSimplify force-field clean-up: uff | mmff94 | gaff | none
+  spin: 1            # default spin multiplicity (overridable per scaffold)
+
+scaffolds:
+  - name: metallocene     # label used in candidate IDs
+    geometry: thd         # molSimplify geometry code (see below)
+    coord: 4              # coordination number
+    metal:   [Ti, Zr, Hf] # LIST → varied
+    oxstate: 4            # scalar → fixed
+    spin:    1
+    ligands:              # ordered ligand slots; each slot scalar=fixed, list=varied
+      - [cyclopentadienyl]  # ring 1  (molSimplify dictionary name for Cp)
+      - [cyclopentadienyl]  # ring 2
+      - chloride            # X ligand 1
+      - chloride            # X ligand 2</code></pre>
+
+  <h3>Scaffold fields</h3>
+  <table class="param-table">
+    <thead><tr><th>Field</th><th>Type</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td class="key">name</td><td class="type">str</td><td>Scaffold label; becomes the prefix of each candidate ID.</td></tr>
+      <tr><td class="key">geometry</td><td class="type">str</td><td>molSimplify coordination-geometry code: <code>thd</code> tetrahedral, <code>sqp</code> square planar, <code>oct</code> octahedral, <code>tbp</code> trigonal bipyramidal, <code>spy</code> square pyramidal, <code>li</code> linear, <code>tpl</code> trigonal planar.</td></tr>
+      <tr><td class="key">coord</td><td class="type">int</td><td>Coordination number (number of donor positions). Must be consistent with <code>geometry</code> and with the total ligand denticity.</td></tr>
+      <tr><td class="key">metal</td><td class="type">str | list</td><td>Metal centre element symbol(s), e.g. <code>[Ti, Zr, Hf]</code>. molSimplify's <code>-core</code>.</td></tr>
+      <tr><td class="key">oxstate</td><td class="type">int | list</td><td>Formal metal oxidation state. molSimplify's <code>-oxstate</code>.</td></tr>
+      <tr><td class="key">spin</td><td class="type">int | list</td><td>Spin multiplicity (2S+1). molSimplify's <code>-spin</code>. Use a list to enumerate low-/high-spin (e.g. <code>[1, 5]</code>).</td></tr>
+      <tr><td class="key">ligands</td><td class="type">list of slots</td><td>One entry per coordinated ligand. Each entry is a dictionary name, a <code>{smiles, connect}</code> custom ligand, or a list of either (varied) — see the <a href="#screen-ligands">Ligand glossary</a>. Repeated dictionary names are aggregated into molSimplify's <code>-lig</code>/<code>-ligocc</code> automatically; custom SMILES ligands additionally emit <code>-smicat</code>.</td></tr>
+      <tr><td class="key">ff</td><td class="type">str</td><td>Force field for geometry clean-up (overrides <code>defaults.ff</code>). <code>none</code> skips clean-up (placement only).</td></tr>
+    </tbody>
+  </table>
+
+  <!-- ── Ligand glossary ── -->
+  <h2 id="screen-ligands">Ligand glossary — what <code>cp</code>, <code>cl</code>, … mean</h2>
+  <p>Ligand slots use short names from <strong>molSimplify's built-in ligand dictionary</strong>, not chemical formulae. Each name expands to a real ligand fragment with defined donor atom(s), charge, and denticity. The table below covers the names used in the shipped <code>design_space.yaml</code> plus common extras. To list every name available in your install, run <code>molsimplify -h liganddict</code>; any name not in the dictionary is silently treated as a SMILES string, so a typo (e.g. <code>cp</code> instead of <code>cyclopentadienyl</code>) builds the wrong molecule rather than erroring — check names against the dictionary.</p>
+  <table class="param-table">
+    <thead><tr><th>Name</th><th>Ligand</th><th>Donor</th><th>Charge / type</th><th>Denticity</th><th>Notes</th></tr></thead>
+    <tbody>
+      <tr><td class="key">cyclopentadienyl</td><td>cyclopentadienyl (C₅H₅⁻)</td><td>5× C (ring face)</td><td>anionic, X-type</td><td>η⁵ (face)</td><td>The metallocene ring. molSimplify places it as a π-bound face — the special case generic builders can't do. (The short name <code>cp</code> is <em>not</em> in the dictionary; use the full name.)</td></tr>
+      <tr><td class="key">chloride</td><td>chloride (Cl⁻)</td><td>Cl</td><td>anionic, X-type</td><td>monodentate</td><td>Simple halide; common spectator/leaving group. (<code>cl</code> also works.)</td></tr>
+      <tr><td class="key">water</td><td>aqua (H₂O)</td><td>O</td><td>neutral, L-type</td><td>monodentate</td><td>Weak-field O-donor.</td></tr>
+      <tr><td class="key">ammonia</td><td>ammine (NH₃)</td><td>N</td><td>neutral, L-type</td><td>monodentate</td><td>Classic σ-donor; moderate field.</td></tr>
+      <tr><td class="key">pyridine</td><td>pyridine (C₅H₅N)</td><td>N</td><td>neutral, L-type</td><td>monodentate</td><td>Aromatic N-donor, mild π-acceptor.</td></tr>
+      <tr><td class="key">pph3</td><td>triphenylphosphine (PPh₃)</td><td>P</td><td>neutral, L-type</td><td>monodentate</td><td>Bulky soft P-donor; ubiquitous in late-TM catalysis.</td></tr>
+      <tr><td class="key">carbonyl</td><td>carbonyl (CO)</td><td>C</td><td>neutral, L-type</td><td>monodentate</td><td>Strong π-acceptor.</td></tr>
+      <tr><td class="key">cyanide</td><td>cyanide (CN⁻)</td><td>C</td><td>anionic, X-type</td><td>monodentate</td><td>Strong-field.</td></tr>
+      <tr><td class="key">bipy</td><td>2,2′-bipyridine</td><td>2× N</td><td>neutral, L-type</td><td>bidentate</td><td>Chelating; occupies two cis sites (<code>coord</code> must account for both).</td></tr>
+      <tr><td class="key">en</td><td>ethylenediamine</td><td>2× N</td><td>neutral, L-type</td><td>bidentate</td><td>Chelating N,N donor.</td></tr>
+      <tr><td class="key">acac</td><td>acetylacetonate</td><td>2× O</td><td>anionic, X-type</td><td>bidentate</td><td>Chelating O,O donor.</td></tr>
+    </tbody>
+  </table>
+  <div class="note">
+    <strong>Charge and denticity must balance.</strong> The metal <code>oxstate</code>, the sum of anionic (X-type) ligand charges, and the total denticity vs. <code>coord</code> all have to be chemically consistent or molSimplify will fail or warn for that candidate. Example: Ti(IV) + 2× Cp⁻ + 2× Cl⁻ → neutral Ti(Cp)₂Cl₂; Fe(II) + 4× H₂O + 2× Cl⁻ → neutral. A bidentate ligand (bipy, en, acac) counts as <strong>two</strong> toward <code>coord</code>.
+  </div>
+
+  <h3>Custom ligands (SMILES) and connecting atoms</h3>
+  <p>Any ligand not in molSimplify's dictionary can be supplied as a <strong>SMILES string</strong>. Unlike dictionary ligands — whose donor atoms are predefined — a SMILES ligand has no known connecting atom, so you must tell molSimplify which atom binds the metal via the <code>connect</code> field (emitted as molSimplify's <code>-smicat</code>). A ligand slot therefore accepts three forms:</p>
+  <table class="param-table">
+    <thead><tr><th>YAML form</th><th>Meaning</th></tr></thead>
+    <tbody>
+      <tr><td class="key">cl</td><td>Dictionary ligand by name. Donor atom predefined; no <code>connect</code> needed.</td></tr>
+      <tr><td class="key">{name: cl}</td><td>Dictionary ligand, explicit mapping form (identical to the bare string).</td></tr>
+      <tr><td class="key">{smiles: "c1ccncc1", connect: [4], label: py}</td><td>Custom SMILES ligand. <code>connect</code> = <strong>1-indexed</strong> donor atom(s) in the SMILES (here atom 4 = the N of pyridine); <code>label</code> (optional) is a short token used in candidate IDs (defaults to a slug of the SMILES).</td></tr>
+    </tbody>
+  </table>
+  <p>As with dictionary ligands, wrapping any of these in a <strong>list</strong> turns the slot into a variable axis. Example mixing all forms in one square-planar scaffold:</p>
+  <pre><code>scaffolds:
+  - name: custom_sqp
+    geometry: sqp
+    coord: 4
+    metal:   [Pd, Ni]
+    oxstate: 2
+    ligands:
+      - {smiles: "c1ccncc1", connect: [4], label: py}     # pyridine, N is atom 4
+      - [pph3, {smiles: "P(c1ccccc1)(c1ccccc1)c1ccccc1", connect: [1], label: PPh3}]
+      - chloride
+      - chloride</code></pre>
+
+  <h3>How <code>connect</code> maps to molSimplify <code>-smicat</code></h3>
+  <p>When a scaffold's resolved candidate contains <em>no</em> custom ligands, the builder aggregates duplicates into <code>-lig</code>/<code>-ligocc</code> and emits no <code>-smicat</code> (the clean dictionary-only path). When <em>any</em> slot has a <code>connect</code> list, the builder instead keeps one <code>-lig</code> entry per slot (so SMILES ligands keep their order) and emits <code>-smicat</code> listing the connection atoms of the <strong>SMILES ligands only</strong>, in order — dictionary ligands are skipped because their donors are predefined. For the example above (resolved with the custom pyridine in slot 1 and dictionary <code>pph3</code> in slot 2, so only one SMILES ligand):</p>
+  <pre><code>-lig c1ccncc1,pph3,chloride,chloride  -ligocc 1,1,1,1  -smicat [[4]]</code></pre>
+  <p>If both slots used SMILES ligands, <code>-smicat</code> would have two brackets, e.g. <code>[[4],[1]]</code>.</p>
+  <div class="warning">
+    <strong>-smicat syntax varies by molSimplify version.</strong> The builder emits one bracket per SMILES ligand (verified against the installed version). If a build with custom SMILES ligands is rejected, verify the expected format with <code>molsimplify -h</code> and adjust <code>_smicat_token()</code> in <code>src/design/builder.py</code>. Always test one custom candidate with <code>--limit 1</code> before a full screen.
+  </div>
+
+  <!-- ── Step by step ── -->
+  <h2 id="screen-steps">Step-by-step</h2>
+  <div class="workflow">
+    <ol>
+      <li><strong>Install molSimplify</strong> into the project environment: <code>conda install -c conda-forge molsimplify openbabel</code>. Confirm it imports in Python and list the ligand names with <code>molsimplify -h liganddict</code>.</li>
+      <li><strong>Train a structure-only forward model</strong> with <code>scripts/run.py</code> and <code>save_checkpoints: true</code>. The model config <em>must not</em> use <code>data.features</code> (global reaction-condition features) — a generated structure has none, so the scorer rejects such models. This produces a timestamped run dir <code>&lt;output.dir&gt;/&lt;YYYY-MM-DD_HHMMSS&gt;/</code> containing <code>fold*_checkpoint.pt</code> plus a <code>config.yaml</code> snapshot of the exact config used.</li>
+      <li><strong>Edit <code>configs/design_space.yaml</code></strong> to describe your catalyst family: set the metals, oxidation states, spins, geometry, and ligand slots. Use list values for the axes you want to vary. Preview the size with <code>python -m src.design.space configs/design_space.yaml</code>, which prints the candidate count and the first few IDs.</li>
+      <li><strong>Do a small build test first</strong> with <code>--limit 3</code> to confirm molSimplify and your ligand names work before enumerating the whole space.</li>
+      <li><strong>Run the full screen</strong> (below). Inspect <code>ranking.csv</code> for the best candidates and open the <code>top_k/</code> structures.</li>
+      <li><strong>DFT-validate</strong> the top few: molSimplify output is a force-field starting geometry, not a final structure. Re-optimise with DFT before trusting it, then optionally feed the results back into <code>properties.csv</code> and retrain (active learning).</li>
+    </ol>
+  </div>
+
+  <h3>Run command</h3>
+  <pre><code># quick check: build only the first 3 candidates
+python scripts/screen_library.py \
+    --design-space configs/design_space.yaml \
+    --model-config configs/schnet.yaml \
+    --results-dir  results/schnet/2026-06-17_150958 \   # the timestamped run dir
+    --properties   data/properties.csv \
+    --target Mw=200000 \
+    --limit 3
+
+# full screen toward multiple targets, keep the best 10 structures
+python scripts/screen_library.py \
+    --model-config configs/schnet.yaml \
+    --results-dir  results/schnet/2026-06-17_150958 \   # the timestamped run dir
+    --target Mw=200000 \
+    --target comonomer_affinity=0.4 \
+    --top-k 10 \
+    --output-dir results/screen</code></pre>
+
+  <h3>Outputs (in <code>--output-dir</code>, default <code>results/screen/</code>)</h3>
+  <table class="param-table">
+    <thead><tr><th>File</th><th>Contents</th></tr></thead>
+    <tbody>
+      <tr><td class="key">ranking.csv</td><td>One row per built candidate, sorted best-first: rank, ID, scaffold, objective, predicted target values, xyz path.</td></tr>
+      <tr><td class="key">ranking.json</td><td>Full record per candidate: spec (metal/oxstate/spin/ligands), objective, predicted values, and per-target uncertainty; plus build success/failure counts.</td></tr>
+      <tr><td class="key">structures/</td><td>Every successfully built <code>.xyz</code> (named by candidate ID).</td></tr>
+      <tr><td class="key">top_k/</td><td>The best <code>--top-k</code> structures, copied and renamed <code>rankNN_&lt;id&gt;.xyz</code>.</td></tr>
+    </tbody>
+  </table>
+
+  <!-- ── CLI reference ── -->
+  <h2 id="screen-cli">Screening CLI reference</h2>
+  <table class="param-table">
+    <thead><tr><th>Argument</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="key">--design-space</td><td class="default">configs/design_space.yaml</td><td>YAML describing the enumeration space.</td></tr>
+      <tr><td class="key">--model-config</td><td class="default">(required)</td><td>YAML of the trained forward model (e.g. <code>configs/schnet.yaml</code>). Provides targets, cutoff, <code>n_gaussians</code>, scaling method, and architecture.</td></tr>
+      <tr><td class="key">--results-dir</td><td class="default">(required)</td><td>The timestamped run directory holding the trained model's <code>fold*_checkpoint.pt</code> files (the ensemble), i.e. <code>&lt;output.dir&gt;/&lt;YYYY-MM-DD_HHMMSS&gt;/</code> from the training run.</td></tr>
+      <tr><td class="key">--properties</td><td class="default">data/properties.csv</td><td>Training properties CSV; used to re-fit the target scaler and the per-target std that normalises the objective.</td></tr>
+      <tr><td class="key">--target NAME=VALUE</td><td class="default">—</td><td>Desired value for a target, repeatable. Each <code>NAME</code> must be one of the model's targets. Unspecified targets are unconstrained.</td></tr>
+      <tr><td class="key">--top-k</td><td class="default">10</td><td>Number of best-ranked structures copied to <code>top_k/</code>.</td></tr>
+      <tr><td class="key">--limit</td><td class="default">None</td><td>Only build/score the first N enumerated candidates — use for quick tests.</td></tr>
+      <tr><td class="key">--output-dir</td><td class="default">results/screen</td><td>Where ranking files and structures are written.</td></tr>
+      <tr><td class="key">--device</td><td class="default">cpu</td><td>Torch device for scoring (<code>cpu</code> or <code>cuda</code>).</td></tr>
+    </tbody>
+  </table>
+
+  <div class="note">
+    <strong>Scaler caveat.</strong> <code>run.py</code> fits a per-fold <code>TargetScaler</code> in memory and does not save it, so the scorer re-fits one scaler on the full <code>properties.csv</code>. Predictions are therefore a close but not bit-exact reproduction of any single fold — accurate enough for ranking candidates, which is all the objective needs.
+  </div>
+
+  <!-- ════════════════════ INFERENCE ON TEST DATA ════════════════════ -->
+  <h2 id="predict">Inference on Test Data</h2>
+  <p><code>run.py</code> only performs cross-validation — it reports out-of-fold predictions on the training set, not predictions on a held-out test set. <code>scripts/predict.py</code> fills that gap: it applies a trained model's saved CV-fold checkpoints (as an ensemble) to a separate folder of <code>.xyz</code> structures and writes their predictions. If measured labels are supplied, it also evaluates them (R²/RMSE/MAE + parity plots). It reuses <code>src/design/scorer.GNNScorer</code>, so the forward pass is identical to training and screening.</p>
+
+  <div class="note">
+    <strong>Two property files, different roles.</strong> <code>--train-properties</code> is the <em>training</em> CSV — used only to re-fit the target scaler (since <code>run.py</code> does not persist it). <code>--labels</code> is an optional <em>test</em> CSV of measured values; providing it turns on evaluation. Test <code>.xyz</code> filenames are the ids and are matched to the labels file via its <code>catalyst_id</code> column.
+  </div>
+
+  <div class="note">
+    <strong>Reproducibility tip.</strong> Each training run snapshots its exact config to <code>&lt;run dir&gt;/config.yaml</code>. Pass <em>that</em> file as <code>--model-config</code> (instead of the live <code>configs/*.yaml</code>) to guarantee inference featurises identically to training — even if you later edit the working config. This is the safest way to avoid train/inference mismatches.
+  </div>
+
+  <h3>Run command</h3>
+  <pre><code># predictions only — pass the run's config.yaml snapshot for an exact match
+python scripts/predict.py \
+    --model-config results/schnet/2026-06-17_150958/config.yaml \
+    --results-dir  results/schnet/2026-06-17_150958 \   # the timestamped run dir
+    --xyz-dir      data/test_xyz \
+    --train-properties data/properties.csv \
+    --output-dir   results/predict
+
+# with measured labels → also writes metrics.json + parity_&lt;target&gt;.png
+python scripts/predict.py ... --labels data/test_properties.csv</code></pre>
+
+  <h3>Outputs (in <code>--output-dir</code>, default <code>results/predict/</code>)</h3>
+  <table class="param-table">
+    <thead><tr><th>File</th><th>Contents</th></tr></thead>
+    <tbody>
+      <tr><td class="key">predictions.csv</td><td>One row per structure: <code>id</code>, each target's predicted value, and each target's ensemble std (<code>&lt;target&gt;_std</code>). Always written.</td></tr>
+      <tr><td class="key">metrics.json</td><td>Per-target R²/RMSE/MAE on the labelled subset. Written only with <code>--labels</code>.</td></tr>
+      <tr><td class="key">parity_&lt;target&gt;.png</td><td>Predicted-vs-measured parity plot with uncertainty bars, per target. Written only with <code>--labels</code>.</td></tr>
+    </tbody>
+  </table>
+
+  <h3>CLI reference</h3>
+  <table class="param-table">
+    <thead><tr><th>Argument</th><th>Default</th><th>Description</th></tr></thead>
+    <tbody>
+      <tr><td class="key">--model-config</td><td class="default">(required)</td><td>YAML of the trained model. Provides targets, cutoff, <code>n_gaussians</code>, scaling, and architecture. Must match the checkpoints and must not use <code>data.features</code> (a bare structure has no global features).</td></tr>
+      <tr><td class="key">--results-dir</td><td class="default">(required)</td><td>The timestamped run directory holding the trained model's <code>fold*_checkpoint.pt</code> files (the ensemble), i.e. <code>&lt;output.dir&gt;/&lt;YYYY-MM-DD_HHMMSS&gt;/</code> from the training run.</td></tr>
+      <tr><td class="key">--xyz-dir</td><td class="default">(required)</td><td>Directory of test <code>.xyz</code> structures. Each filename stem is used as the structure id.</td></tr>
+      <tr><td class="key">--train-properties</td><td class="default">data/properties.csv</td><td>Training properties CSV — used only to re-fit the target scaler.</td></tr>
+      <tr><td class="key">--labels</td><td class="default">None</td><td>Optional CSV (<code>catalyst_id</code> + target columns) of measured test values. Enables metrics + parity plots; only ids present here are evaluated.</td></tr>
+      <tr><td class="key">--output-dir</td><td class="default">results/predict</td><td>Where predictions, metrics, and plots are written.</td></tr>
+      <tr><td class="key">--device</td><td class="default">cpu</td><td>Torch device for inference (<code>cpu</code> or <code>cuda</code>).</td></tr>
+    </tbody>
+  </table>
+  <div class="note">
+    Structures that fail featurisation are skipped with a warning (not fatal). Unlabelled structures in <code>--xyz-dir</code> are still predicted; they are simply excluded from the metrics when <code>--labels</code> is given.
+  </div>
 
 </main>
 </body>

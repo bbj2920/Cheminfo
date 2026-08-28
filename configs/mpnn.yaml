@@ -4,6 +4,7 @@ model:
   hidden: 256            # hidden dimension
   n_steps: 3             # message-passing steps
   dropout: 0.1           # dropout rate (used for mc_dropout uncertainty)
+  pool: mean             # graph readout: mean (default for MPNN) | add (extensive)
 
 data:
   xyz_dir: C:/Users/bbj29/Desktop/Byeongjin/projects/Cheminfo/data/xyz
@@ -15,14 +16,30 @@ data:
   cutoff: 6.0
   n_gaussians: 64
   scaffold_col: null
+  features: []           # extra CSV columns z-scored and concatenated into the GNN head (global features); [] = none
 
 split:
-  mode: kfold
-  k: 5
-  seed: 42
+  strategy: cv     # cv (cross-validation) | holdout (train/val/test, recommended for N > 500)
+
+  # -- CV options (used when strategy: cv) --
+  mode: kfold      # loocv | kfold | scaffold
+  k: 5             # number of folds (kfold / scaffold only; ignored for loocv)
+  seed: 42         # random seed for fold assignment
+
+  # -- Holdout options (used when strategy: holdout) --
+  # val_frac: 0.1  # fraction for validation (early stopping only, not scored)
+  # test_frac: 0.1 # fraction for final evaluation (R², RMSE reported here)
 
 scaling:
   targets: standard      # standard | minmax | none
+                         # WARNING: log / log-standard are NOT usable with this config.
+                         # scripts/train.py and scripts/hpo.py scale targets with a
+                         # linear (y - mean) / scale tensor op that cannot express a
+                         # log transform, so src/training/trainer.py raises rather than
+                         # silently training on the wrong targets.
+                         # Need log targets (recommended for Mw/Mn)? Run this config
+                         # through scripts/run.py, which scales in numpy and supports
+                         # log / log-standard on the GNN path too.
 
 training:
   device: auto           # auto | cpu | cuda

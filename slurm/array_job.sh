@@ -7,21 +7,26 @@
 #SBATCH --mem=16G
 #SBATCH --time=12:00:00
 #SBATCH --gres=gpu:1
-#SBATCH --array=0-5            # one task per model (6 models)
+#SBATCH --array=0-7            # one task per model (8 models)
 
-# Runs all 6 models in parallel as a SLURM job array.
+# Runs all 8 models in parallel as a SLURM job array.
+# Each task reads everything (model, targets, CV, output dir) from its YAML.
 # Adjust --array range if you add/remove models.
 # Usage:
 #   sbatch slurm/array_job.sh
 
-MODELS=("rf" "xgboost" "schnet" "dimenet" "cgcnn" "mpnn")
-CONFIGS=("configs/baseline.yaml" "configs/baseline.yaml" \
-         "configs/schnet.yaml"   "configs/dimenet.yaml" \
-         "configs/cgcnn.yaml"    "configs/mpnn.yaml")
+CONFIGS=(
+    "configs/baseline.yaml"    # 0  rf
+    "configs/baseline.yaml"    # 1  xgboost  (model.name disambiguates inside YAML)
+    "configs/schnet.yaml"      # 2
+    "configs/dimenet.yaml"     # 3
+    "configs/cgcnn.yaml"       # 4
+    "configs/mpnn.yaml"        # 5
+    "configs/spherenet.yaml"   # 6
+    "configs/comenet.yaml"     # 7
+)
 
-MODEL=${MODELS[$SLURM_ARRAY_TASK_ID]}
 CONFIG=${CONFIGS[$SLURM_ARRAY_TASK_ID]}
-TARGETS="Mw Mn comonomer_affinity"
 
 PROJECT_DIR="$HOME/projects/Cheminfo"
 cd "$PROJECT_DIR" || exit 1
@@ -31,14 +36,6 @@ conda activate cheminfo
 
 mkdir -p slurm_logs
 
-echo "Task $SLURM_ARRAY_TASK_ID: model=$MODEL config=$CONFIG"
+echo "Task $SLURM_ARRAY_TASK_ID: config=$CONFIG"
 
-python scripts/train.py \
-    --model "$MODEL" \
-    --target $TARGETS \
-    --config "$CONFIG" \
-    --xyz-dir data/xyz \
-    --properties data/properties.csv \
-    --cv loocv \
-    --device cuda \
-    --output-dir "results/${MODEL}/Mw_Mn_comonomer_affinity"
+python scripts/run.py "$CONFIG"

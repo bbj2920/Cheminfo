@@ -20,6 +20,23 @@ def _global_add_pool(x: torch.Tensor, batch: torch.Tensor) -> torch.Tensor:
     return out.scatter_add_(0, batch.unsqueeze(-1).expand_as(x), x)
 
 
+def _global_mean_pool(x: torch.Tensor, batch: torch.Tensor) -> torch.Tensor:
+    size = int(batch.max().item() + 1)
+    count = x.new_zeros(size).scatter_add_(
+        0, batch, torch.ones(batch.size(0), dtype=x.dtype, device=x.device))
+    out = x.new_zeros(size, x.size(-1))
+    out.scatter_add_(0, batch.unsqueeze(-1).expand_as(x), x)
+    return out / count.clamp(min=1).unsqueeze(-1)
+
+
+def _get_pool(name: str):
+    if name == "add":
+        return _global_add_pool
+    if name == "mean":
+        return _global_mean_pool
+    raise ValueError(f"Unknown pool: {name!r}. Choose 'add' or 'mean'.")
+
+
 # ---------------------------------------------------------------------------
 # Shared utilities
 # ---------------------------------------------------------------------------
@@ -92,6 +109,10 @@ class SchNetRegressor(nn.Module):
     num_gaussians    : must match n_gaussians in the dataset config
     cutoff           : informational only (graph already built at this cutoff)
     max_num_neighbors: ignored (kept for API compatibility with configs)
+    dropout          : dropout prob in the output head; active at inference under
+                       MC-dropout uncertainty
+    pool             : graph readout — "add" (extensive, e.g. Mw/Mn) or "mean"
+                       (intensive, size-independent properties).
     """
 
     def __init__(
@@ -103,24 +124,35 @@ class SchNetRegressor(nn.Module):
         num_gaussians: int = 64,
         cutoff: float = 6.0,          # not used at runtime
         max_num_neighbors: int = 32,  # not used at runtime
+        dropout: float = 0.1,
+        pool: str = "add",
+        n_global_feat: int = 0,
     ):
         super().__init__()
+        self.n_global_feat = n_global_feat
+        self.pool_fn = _get_pool(pool)
         self.embedding = nn.Embedding(119, hidden_channels)
         self.interactions = nn.ModuleList([
             _SchNetInteraction(hidden_channels, num_filters, num_gaussians)
             for _ in range(num_interactions)
         ])
         self.head = nn.Sequential(
-            nn.Linear(hidden_channels, hidden_channels // 2),
+            nn.Linear(hidden_channels + n_global_feat, hidden_channels // 2),
             ShiftedSoftplus(),
-            nn.Dropout(0.1),
+            nn.Dropout(dropout),
             nn.Linear(hidden_channels // 2, n_targets),
         )
 
-    def forward(self, data) -> torch.Tensor:
-        h = self.embedding(data.z)                              # [N, hidden]
+    def encode(self, data) -> torch.Tensor:
+        """Return graph-level embedding [B, hidden_channels] before the output head."""
+        h = self.embedding(data.z)
         for interaction in self.interactions:
-            h = interaction(h, data.edge_index, data.edge_attr) # [N, hidden]
-        h = _global_add_pool(h, data.batch)                     # [B, hidden]
-        return self.head(h)                                     # [B, n_targets]
+            h = interaction(h, data.edge_index, data.edge_attr)
+        return self.pool_fn(h, data.batch)
+
+    def forward(self, data) -> torch.Tensor:
+        emb = self.encode(data)                                 # [B, hidden]
+        if self.n_global_feat > 0:
+            emb = torch.cat([emb, data.global_feat], dim=-1)   # [B, hidden + k]
+        return self.head(emb)                                   # [B, n_targets]
 
