@@ -54,8 +54,14 @@ import sys
 import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# Do NOT set PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True here: under WSL it
+# turns an out-of-memory into "CUDA driver error: device not ready" / an allocator
+# INTERNAL ASSERT, which _is_cuda_oom() cannot recognise, so the trial crashes the
+# study instead of being pruned.
+
 import argparse
 import copy
+import gc
 import json
 import time
 from pathlib import Path
@@ -89,20 +95,22 @@ def _suggest_schnet(trial: optuna.Trial) -> dict:
 
 
 def _suggest_dimenet(trial: optuna.Trial) -> dict:
+    # Sized for an 8 GB GPU: memory scales with batch_size × triplets × int_emb_size
+    # per block, and catalyst graphs carry ~40k triplets each at a 5 Å cutoff.
     return {
         "model": {
-            "hidden_channels":  trial.suggest_categorical("hidden_channels",  [64, 128, 256]),
-            "num_blocks":       trial.suggest_int("num_blocks", 2, 6),
-            "int_emb_size":     trial.suggest_categorical("int_emb_size",     [32, 64, 128]),
+            "hidden_channels":  trial.suggest_categorical("hidden_channels",  [64, 128]),
+            "num_blocks":       trial.suggest_int("num_blocks", 2, 4),
+            "int_emb_size":     trial.suggest_categorical("int_emb_size",     [32, 64]),
             "basis_emb_size":   trial.suggest_categorical("basis_emb_size",   [4, 8, 16]),
-            "out_emb_channels": trial.suggest_categorical("out_emb_channels", [128, 256, 512]),
+            "out_emb_channels": trial.suggest_categorical("out_emb_channels", [128, 256]),
             "num_spherical":    trial.suggest_int("num_spherical", 5, 10),
             "num_radial":       trial.suggest_int("num_radial",    4, 8),
         },
         "training": {
             "lr":           trial.suggest_float("lr",           1e-4, 5e-3, log=True),
             "weight_decay": trial.suggest_float("weight_decay", 1e-6, 1e-3, log=True),
-            "batch_size":   trial.suggest_categorical("batch_size", [4, 8, 16]),
+            "batch_size":   trial.suggest_categorical("batch_size", [2, 4, 8]),
         },
     }
 
@@ -370,7 +378,34 @@ def _train_fold(model_fn, train_data, val_data, train_cfg: dict, device: str,
             break
 
     model.load_state_dict(best_state)
-    return evaluate(model, val_loader, device, mean_t, scale_t)
+    result = evaluate(model, val_loader, device, mean_t, scale_t)
+
+    # Release this fold's GPU memory before the next fold / trial allocates its own.
+    del model, opt, sched, best_state
+    _free_cuda_memory()
+    return result
+
+
+def _is_cuda_oom(err: BaseException) -> bool:
+    """True for a CUDA out-of-memory error, whichever exception type torch raised.
+
+    The caching allocator raises torch.OutOfMemoryError, but an OOM inside a
+    kernel launch surfaces as torch.AcceleratorError ("CUDA error: out of memory").
+    """
+    import torch
+    if isinstance(err, torch.OutOfMemoryError):
+        return True
+    accel_err = getattr(torch, "AcceleratorError", None)
+    if accel_err is not None and isinstance(err, accel_err):
+        return "out of memory" in str(err)
+    return isinstance(err, RuntimeError) and "CUDA out of memory" in str(err)
+
+
+def _free_cuda_memory():
+    import torch
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
 
 
 # ---------------------------------------------------------------------------
@@ -401,14 +436,29 @@ def _make_gnn_objective(model_name, base_cfg, dataset, splits, targets, device, 
             # Global features are z-scored with TRAIN-fold statistics only.
             if hasattr(dataset, "fit_global_scaler"):
                 dataset.set_global_scaler(dataset.fit_global_scaler(train_idx))
-            y_t, y_p = _train_fold(
-                model_fn,
-                [dataset[i] for i in train_idx],
-                [dataset[i] for i in val_idx],
-                train_cfg,
-                device,
-                scale_method,
-            )
+            oom_msg = None
+            try:
+                y_t, y_p = _train_fold(
+                    model_fn,
+                    [dataset[i] for i in train_idx],
+                    [dataset[i] for i in val_idx],
+                    train_cfg,
+                    device,
+                    scale_method,
+                )
+            except Exception as err:
+                if not _is_cuda_oom(err):
+                    raise
+                oom_msg = str(err).splitlines()[0]
+            if oom_msg is not None:
+                # Freed only here, outside the except block: until then the
+                # exception's traceback keeps the failed fold's tensors alive.
+                _free_cuda_memory()
+                trial.set_user_attr("cuda_oom", True)
+                print(f"\n[trial {trial.number}] CUDA out of memory on fold {fold_i} "
+                      f"(batch_size={train_cfg.get('batch_size')}, "
+                      f"params={trial.params}) — pruned, continuing.")
+                raise optuna.TrialPruned(f"CUDA OOM: {oom_msg}")
             all_true.append(y_t)
             all_pred.append(y_p)
 
@@ -771,10 +821,17 @@ def main() -> None:
     # ---- report ----
     completed = [t for t in study.trials if t.state == optuna.trial.TrialState.COMPLETE]
     pruned    = [t for t in study.trials if t.state == optuna.trial.TrialState.PRUNED]
+    n_oom     = sum(1 for t in pruned if t.user_attrs.get("cuda_oom"))
+    if not completed:
+        raise SystemExit(
+            f"No trial completed ({len(pruned)} pruned, {n_oom} of them CUDA OOM). "
+            "Shrink the search space / data.cutoff, or rerun with --device cpu."
+        )
     best      = study.best_trial
 
     print(f"\nCompleted in {elapsed:.0f}s")
-    print(f"Trials: {len(completed)} completed, {len(pruned)} pruned")
+    print(f"Trials: {len(completed)} completed, {len(pruned)} pruned"
+          + (f" ({n_oom} by CUDA out-of-memory)" if n_oom else ""))
     print(f"\nBest trial #{best.number}:  mean RMSE = {best.value:.4f}")
     print("Best hyperparameters:")
     for k, v in best.params.items():

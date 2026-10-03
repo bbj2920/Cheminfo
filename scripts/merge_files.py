@@ -18,7 +18,7 @@ from pathlib import Path
 SEPARATOR = "#" * 80
 BEGIN_TAG  = "# BEGIN FILE: "
 
-SKIP_EXTENSIONS = {".png", ".pdf", ".xyz", ".pt", ".npy"}
+SKIP_EXTENSIONS = {".png", ".pdf", ".xyz", ".pt", ".npy", ".csv", ".json"}
 SKIP_DIRS       = {".git", "__pycache__", ".mypy_cache", ".pytest_cache"}
 
 

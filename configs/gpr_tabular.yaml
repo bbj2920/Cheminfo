@@ -1,0 +1,58 @@
+# GPR on a plain properties table — NO structures, NO xyz files, no SOAP.
+#
+#     python scripts/run.py configs/gpr_tabular.yaml
+#
+# Use this when diagnose_flat.py reports H3/H4 — i.e. the structural descriptor
+# carries no information about the target and is drowning the few tabular
+# columns that do. Feeding ~10^4 SOAP dimensions to any model at N ~ 50 adds
+# noise, not signal: most trees never sample the informative columns, no split
+# earns its gain, and the model collapses to predicting the training mean
+# (a flat parity line at R^2 ~ 0).
+#
+# GPR rather than XGBoost: at N ~ 50 with a handful of columns, a Matern kernel
+# with a fitted noise term is far better matched than 500 boosted trees, and it
+# returns calibrated uncertainty for free — which matters here, because a weak
+# model that KNOWS it is uncertain is still useful for screening.
+
+model:
+  name: gpr
+  nu: 2.5                # Matern smoothness (1.5 = rougher, 2.5 = smoother)
+  noise_level: 1e-2      # initial WhiteKernel; refitted per fold
+  n_restarts: 5          # kernel hyperparameter restarts — raise if unstable
+  pca_components: null   # null = feed the columns straight in. A tabulated
+                         # table is already narrow; PCA would only destroy the
+                         # 1:1 column↔feature interpretation.
+
+data:
+  descriptor: tabular    # ← no xyz_dir, no SOAP, no structures
+  properties_csv: data/properties.csv
+  targets:
+    - xH
+  features:              # ← THE MODEL INPUTS. List every predictor column.
+    - temperature_K      # Numeric columns used as-is (NaN → column mean).
+    - pressure_bar       # Non-numeric (ligand type, substituent, …) are
+                         # one-hot encoded automatically.
+                         # ADD MORE HERE — this is where the win is. Steric and
+                         # electronic ligand descriptors (buried volume %Vbur,
+                         # cone angle, Tolman electronic parameter, HOMO/LUMO,
+                         # partial charge on the metal) are what SOAP failed to
+                         # supply. Two condition columns alone will not carry a
+                         # model; the point is that they are the only signal you
+                         # currently have, so stop burying them.
+
+split:
+  mode: repeated_kfold
+  k: 5
+  n_repeats: 5           # 5×5-fold — at N ~ 50 a single split is mostly luck
+  seed: 42
+
+scaling:
+  targets: standard      # xH is a bounded mol% — NOT log-distributed.
+                         # Use log-standard only for Mw / Mn.
+
+uncertainty:
+  method: native         # GPR posterior std; drives calibration_*.png
+  confidence: 0.95
+
+output:
+  dir: results/gpr_tabular

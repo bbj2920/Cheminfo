@@ -83,10 +83,13 @@ PyTorch and PyG must be installed before `requirements.txt`:
 
 1. `pip install torch --index-url https://download.pytorch.org/whl/cu118`  (or cpu/cu121)
 2. `pip install torch-geometric`
-3. `pip install torch-scatter torch-sparse torch-cluster -f https://data.pyg.org/whl/torch-<VER>+cu<CUDA>.html`
+3. (optional) `pip install torch-scatter torch-sparse -f https://data.pyg.org/whl/torch-<VER>+cu<CUDA>.html`
 4. `pip install -r requirements.txt`
 
-DimeNet++ requires torch-cluster (step 3). All other models run without it.
+No model requires torch-cluster: all GNNs (including DimeNet++, SphereNet, CoMENet) are custom
+implementations that read pre-built `edge_index` / triplet indices from the dataset instead of
+calling `radius_graph`. PyG publishes no prebuilt torch-cluster wheel for recent torch versions,
+so installing it means a source build — skip it.
 
 ## Architecture
 
@@ -131,7 +134,7 @@ Every GNN model consumes the same `Data` object produced by `xyz_to_data()`:
 | File | Class | Notes |
 |---|---|---|
 | `src/models/schnet_model.py` | `SchNetRegressor` | Custom MessagePassing; no torch-cluster needed |
-| `src/models/schnet_model.py` | `DimeNetPPRegressor` | Thin PyG wrapper; requires torch-cluster |
+| `src/models/dimenet_model.py` | `DimeNetPPRegressor` | Custom DimeNet++; uses precomputed triplets (`idx_kj`/`idx_ji`) from `featurize.py`; no torch-cluster needed |
 | `src/models/cgcnn_model.py` | `CGCNNRegressor` | CGConv layers + global_mean_pool |
 | `src/models/mpnn_model.py` | `DMPNNRegressor` | Directed MPNN with edge hidden states |
 | `src/models/baseline.py` | `BaselineModel` | RF/XGBoost; one model per target; NaN-safe |
