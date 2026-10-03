@@ -1,2 +1,6 @@
-/data
-/literature_test
+**/processed_graphs/
+pyg_wheels/
+literature_test/results/
+data/
+*.pt
+*.whl
