@@ -859,7 +859,11 @@ def main() -> None:
     best_cfg = _apply_best_params(cfg, model_name, best.params, descriptor)
     best_cfg.setdefault("model", {})["name"]  = model_name
     best_cfg.setdefault("data",  {})["targets"] = list(targets)
-    yaml_path = Path(f"configs/{model_name}_best.yaml")
+    # Write next to the source config so the output location does not depend on
+    # the working directory; fall back to ./configs/ when the config was missing.
+    cfg_dir = Path(cfg_path).parent if Path(cfg_path).exists() else Path("configs")
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    yaml_path = cfg_dir / f"{model_name}_best.yaml"
     with open(yaml_path, "w") as f:
         yaml.dump(best_cfg, f, default_flow_style=False, sort_keys=False)
     print(f"Best config  → {yaml_path}")

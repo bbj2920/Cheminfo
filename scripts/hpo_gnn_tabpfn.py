@@ -279,7 +279,10 @@ def main() -> None:
     gnn_params = {k: v for k, v in best.params.items()
                   if k not in ("meta_query_frac", "n_spsa", "spsa_eps")}
     best_cfg   = _apply_best_params(model_cfg, args.model, gnn_params)
-    yaml_path  = Path(f"configs/{args.model}_tabpfn_best.yaml")
+    # Next to the source model config, independent of the working directory.
+    cfg_dir    = Path(cfg_path).parent if Path(cfg_path).exists() else Path("configs")
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    yaml_path  = cfg_dir / f"{args.model}_tabpfn_best.yaml"
     with open(yaml_path, "w") as f:
         yaml.dump(best_cfg, f, default_flow_style=False, sort_keys=False)
     print(f"Best config  → {yaml_path}")

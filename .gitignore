@@ -1,6 +1,8 @@
 **/processed_graphs/
 pyg_wheels/
-literature_test/results/
 data/
+literature_test/results/
+literature_test/data/
+literature_test/
 *.pt
 *.whl
