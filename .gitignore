@@ -4,5 +4,7 @@ data/
 literature_test/results/
 literature_test/data/
 literature_test/
+test/
 *.pt
 *.whl
+*.xyz
