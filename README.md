@@ -128,6 +128,54 @@ With `data.descriptor: tabular` no `xyz/` directory is needed at all.
 
 ---
 
+## Data sources
+
+The experimental and computed data in `data/literature/` come from published work. All
+credit for these measurements and calculations goes to the original authors. If you use these
+data, cite the original papers below.
+
+| File | Content | Source |
+|---|---|---|
+| `SI1_S5.csv` | 40 Spaleck-type ansa-zirconocenes (M1–M40): rE, ΔΔG‡(EH–EE), %V<sub>Bur</sub> QSAR descriptors | Ehm *et al.* 2020, SI Table S5 [1] |
+| `SI2_S4-S8_combined.csv` | C1-symmetric (2-indenyl)(1-indenyl) zirconocenes: geometric, NBO orbital, %V<sub>Bur</sub> and charge descriptors | Uborsky *et al.* 2020, SI Tables S4–S8 [2] |
+| `cgc_hte_properties.csv`, `xyz/CGC_HTE_*.xyz` | Permethylindenyl CGC Ti catalysts: activity, Mw, Đ, 1-hexene mol% from high-throughput screening | Williams *et al.* 2021 [3] |
+| `cgc_heteroatom_properties.csv`, `xyz/CGC_HA_*.xyz` | Heteroatom-substituted CGC Ti catalysts: Mw | Du *et al.* 2024 [4] |
+| `zirconocene_copolymerization.csv` | Zirconocenes: TOF and copolymerisation ratio | Kim *et al.* 2025 [5] |
+
+`scripts/parse_papers.py` reads Mw, xH and reactivity ratios from the SIs of [1] and [2].
+`scripts/parse_dataset.py` splits the multi-structure XYZ from the ESI of [6] and reads ΔΔG‡ from
+its SI tables.
+
+> The `CGC_*.xyz` files are **not** published geometries. `scripts/build_literature_xyz.py` built
+> them from the reported ligand structures with RDKit embedding plus Ti placement. They are pre-DFT
+> approximations and must be optimised before use.
+
+**References**
+
+1. C. Ehm, A. Vittoria, G. P. Goryunov, V. V. Izmer, D. S. Kononovich, O. V. Samsonov,
+   P. H. M. Budzelaar, A. Z. Voskoboynikov, V. Busico, D. V. Uborsky, R. Cipullo,
+   "On the limits of tuning comonomer affinity of 'Spaleck-type' ansa-zirconocenes in
+   ethene/1-hexene copolymerization: a high-throughput experimentation/QSAR approach",
+   *Dalton Trans.* **2020**, 49 (29), 10162–10172. [doi:10.1039/D0DT01967D](https://doi.org/10.1039/D0DT01967D)
+2. D. V. Uborsky *et al.*, "C1-Symmetric Si-bridged (2-indenyl)(1-indenyl) ansa-metallocenes as
+   efficient ethene/1-hexene copolymerization catalysts", *Dalton Trans.* **2020**, 49 (9),
+   3015–3025. [doi:10.1039/C9DT04896K](https://doi.org/10.1039/C9DT04896K)
+3. T. J. Williams, J. V. Lamb, J.-C. Buffet, T. Khamnaen, D. O'Hare, "Synthesis of ultra-high
+   molecular weight poly(ethylene)-co-(1-hexene) copolymers through high-throughput catalyst
+   screening", *RSC Adv.* **2021**, 11 (10), 5644–5650.
+   [doi:10.1039/D1RA00446H](https://doi.org/10.1039/D1RA00446H) (PMC8694734)
+4. X. Du, C. Ren, X. Hong, J. Wang, Y. Yang, Z. Liao, "Theoretical Study on the High Polymer
+   Molecular Weight of Heteroatom-Substituted Constrained Geometry Catalyst", *Polymers* **2024**,
+   16 (23), 3251. [doi:10.3390/polym16233251](https://doi.org/10.3390/polym16233251) (PMC11644101)
+5. Y. Kim *et al.*, "Machine-Learning-Based Design of Metallocene Catalysts for Controlled Olefin
+   Copolymerization", *Chem. Eur. J.* **2025**, 31 (32), e202500316.
+   [doi:10.1002/chem.202500316](https://doi.org/10.1002/chem.202500316) (PMC12144874)
+6. Z. Chen *et al.*, "The structure–property relationship of metallocene-based ethylene
+   oligomerization catalysts using DFT and graph neural networks", *Dalton Trans.* **2025**,
+   54 (10), 4069–4081. [doi:10.1039/D4DT03065F](https://doi.org/10.1039/D4DT03065F)
+
+---
+
 ## Quick start — `scripts/run.py` (config-driven)
 
 `run.py` does model + splitting + target scaling + uncertainty from one YAML file, for both
